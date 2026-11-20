@@ -7,3 +7,9 @@ scripts/__pycache__/
 
 CLAUDE.md
 **/CLAUDE.md
+
+# Hasła i klucze
+.env
+.env.*
+!.env.example
+*.pem
