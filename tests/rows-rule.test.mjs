@@ -14,13 +14,13 @@ test('a straight run of three producers across the row is a row; sideways, stagg
  assert.equal(E.rowRuns([wide(20,0),wide(20,fh),wide(20,2*fh)]).loose,0,'a vertical column of wide farms is a row');
  assert.equal(E.rowRuns([tall(0,20),tall(fh,20)]).loose,2,'two side by side are not a row');
 });
-test('a city with its producers in rows beats a looser one whatever the value; among row cities the value decides',()=>{
+test('Marek, 02.12.2026: the better city always wins; rows decide only an exact tie',()=>{
  const rows=[0,1,2,3].map(i=>tall(i*fh,0)),rowsB=[0,1,2,3].map(i=>tall(i*fh,10)),scattered=[tall(0,0),tall(0,10),tall(10,20),tall(20,4)],sideways=[0,1,2,3].map(i=>wide(i*fw,0));
  const choice=(list,total)=>({list,stats:{armyDeficit:0,equivalent:{total},used:list.reduce((n,b)=>n+b.w*b.h,0),spare:0},options:o});
  assert.ok(E.rowCompliant(E.layoutQuality(rows,o))&&!E.rowCompliant(E.layoutQuality(scattered,o))&&!E.rowCompliant(E.layoutQuality(sideways,o)));
- assert.ok(E.betterLayout(choice(rows,90),choice(scattered,100),o));
- assert.ok(E.betterLayout(choice(rows,90),choice(sideways,100),o),'a row of tall farms beats a richer row of sideways farms');
- assert.ok(!E.betterLayout(choice(scattered,100),choice(rows,90),o));
+ assert.ok(E.betterLayout(choice(scattered,100),choice(rows,90),o),'a richer loose city beats a poorer city in rows');
+ assert.ok(!E.betterLayout(choice(rows,90),choice(scattered,100),o));
+ assert.ok(E.betterLayout(choice(rows,100),choice(scattered,100),o),'equal value: the city in rows wins');
+ assert.ok(E.betterLayout(choice(rows,100),choice(sideways,100),o),'equal value: tall farms in a row beat sideways ones');
  assert.ok(E.betterLayout(choice(rowsB,100),choice(rows,90),o),'both in rows: value decides');
- assert.ok(!E.betterLayout(choice(rowsB,90),choice(rows,100),o));
 });

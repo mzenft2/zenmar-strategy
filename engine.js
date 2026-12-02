@@ -4,6 +4,20 @@
 (function(root){
 'use strict';
 const W=40,H=32, N=W*H;
+// Jeden zegar silnika (8.61). W przeglądarce to zwykły czas. W pomiarze (useVirtualClock) czas liczy się pracą:
+// każda ocena miasta i każde spojrzenie na zegar przesuwa go o stały krok, więc ten sam przypadek i ziarno
+// dają to samo miasto na każdym komputerze. Kroki skalibrowane 02.12.2026 tak, by sekunda pracy ≈ sekunda zegara na komputerze Marka.
+let virtualClock=null;
+// Czas aktywny: uśpiony laptop nie zjada budżetu szukania (przerwa ponad 5 s między odczytami to sen, nie praca).
+let wallLast=0,slept=0;
+function now(){if(!virtualClock){const t=Date.now();if(wallLast&&t-wallLast>5000)slept+=t-wallLast-1000;wallLast=t;return t-slept;}virtualClock.t+=virtualClock.tick;return virtualClock.t;}
+function work(ms,evaluation=true){if(virtualClock){virtualClock.t+=ms*CLOCK_SCALE;if(evaluation)virtualClock.evals++;}}
+// Koszt podstawowych kroków (ms) zmierzony na mieście Marka; CLOCK_SCALE wyrównuje sumę do zegara ściennego.
+const CLOCK_SCALE=2;
+// Przerwa na odświeżenie ekranu: w przeglądarce trwa co najmniej kilka ms, więc w pomiarze też kosztuje czas.
+function pause(){if(virtualClock){virtualClock.t+=4;return new Promise(resolve=>setImmediate(resolve));}return new Promise(resolve=>setTimeout(resolve,0));}
+function useVirtualClock(on){virtualClock=on?{t:0,tick:.002,evals:0}:null;}
+function clockStats(){return virtualClock?{virtualMs:virtualClock.t,evals:virtualClock.evals}:null;}
 const mandatory=['cityHall','furnace','infantryBarracks','rangedBarracks','cavalryBarracks','heavyInfantryBarracks','siegeBarracks'];
 // Ordinary farm kinds the player may already own (Marek, 15.09.2026): the engine reuses
 // them first and converts one kind into the other only when the city gains at least
@@ -45,7 +59,7 @@ function rowSlots(list){return list.filter(b=>b.kind==='farm'||b.kind==='worksho
 function preservesRows(list,signature){if(!signature)return true;const slots=signature.split(';'),current=new Set(rowSlots(list).split(';'));return slots.every(p=>current.has(p));}
 // Marek, 19.09.2026: "long, optimal rows should rule". A row is a straight run of producers (farms and
 // workshops) touching end to end inside one band; a producer outside a run of at least ROW_MIN is loose.
-// A city keeps its loose producers within LOOSE_SHARE of all producers, or it loses to any city that does.
+// LOOSE_SHARE: row tolerance reported to the player and used by constructors. Since 8.61 it is not a ranking rung.
 const ROW_MIN=3,LOOSE_SHARE=.25;
 function rowRuns(list){
  const producers=list.filter(b=>b.kind==='farm'||b.kind==='workshop'),inRun=new Set(),runs=[];
@@ -96,10 +110,10 @@ function reaches(a,b){return overlap({x:a.x-a.range,y:a.y-a.range,w:a.w+2*a.rang
 function collectedHours(storage,interval,night){if(storage<=0)return 0; const day=24-night,n=Math.floor(day/interval),remaining=day-n*interval;return n*Math.min(storage,interval)+Math.min(storage,remaining)+Math.min(storage,night);}
 function random(seed){return ()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t^=t+Math.imul(t^t>>>7,61|t);return ((t^t>>>14)>>>0)/4294967296;};}
 function prepare(data,options){const cat=Object.fromEntries((options.era&&options.era!=='early-gothic'?eraInfo(options).buildings:data).map(b=>[b.id,{...b}])); if(options.fountain){cat.fountain={id:'fountain',name:'Fontanna Młodości',w:4,h:4,kind:'special',level:options.fountainLevel||1,workers:0,needs:0,hours:0,rewards:[],happyMax:0,factors:{},factor:0,...fountainProfile(options)};}if(options.optional?.includes('collectableMinoanWatchtowerV2')){const tower=cat.collectableMinoanWatchtowerV2,profile=tower.levels.find(p=>p.level===options.towerLevel);if(!profile)throw Error('Wybierz posiadany poziom Wieży Minojskiej.');Object.assign(tower,profile);}return cat;}
-function mask(tiles){const grid=new Int16Array(N);for(let y=0;y<H;y++)for(let x=0;x<W;x++)grid[y*W+x]=tiles[Math.floor(y/4)*10+Math.floor(x/4)]?0:-1;return grid;}
-function fits(grid,x,y,w,h){if(x<0||y<0||x+w>W||y+h>H)return false;for(let j=y;j<y+h;j++)for(let i=x;i<x+w;i++)if(grid[j*W+i]!==0)return false;return true;}
-function paint(grid,b,value){for(let y=b.y;y<b.y+b.h;y++)for(let x=b.x;x<b.x+b.w;x++)grid[y*W+x]=value;}
-function rawHappiness(b,list){return list.reduce((s,p)=>s+(p.points&&p!==b&&reaches(p,b)?p.points:0),0);}
+function mask(tiles){if(virtualClock)work(.002,false);const grid=new Int16Array(N);for(let y=0;y<H;y++)for(let x=0;x<W;x++)grid[y*W+x]=tiles[Math.floor(y/4)*10+Math.floor(x/4)]?0:-1;return grid;}
+function fits(grid,x,y,w,h){if(virtualClock)work(2e-5,false);if(x<0||y<0||x+w>W||y+h>H)return false;for(let j=y;j<y+h;j++)for(let i=x;i<x+w;i++)if(grid[j*W+i]!==0)return false;return true;}
+function paint(grid,b,value){if(virtualClock)work(b.w*b.h*1e-6,false);for(let y=b.y;y<b.y+b.h;y++)for(let x=b.x;x<b.x+b.w;x++)grid[y*W+x]=value;}
+function rawHappiness(b,list){if(virtualClock)work(list.length*6.4e-6,false);return list.reduce((s,p)=>s+(p.points&&p!==b&&reaches(p,b)?p.points:0),0);}
 function happiness(b,list){return Math.min(b.happyMax,rawHappiness(b,list));}
 function fountainCoverage(list){const f=list.find(b=>b.id==='fountain'),targets=f?list.filter(b=>b.happyMax&&reaches(f,b)):[];return {fountainBuildings:targets.length,fountainHomes:targets.filter(b=>b.kind==='home').length,fountainProducers:targets.filter(b=>b.kind==='farm'||b.kind==='workshop').length,fountainBarracks:targets.filter(b=>b.kind==='barracks').length};}
 // Touch a single row/column of the coverage, including its corner cells.
@@ -118,17 +132,38 @@ function hourly(b,happy,resource){const reward=b.rewards.find(r=>r.resource===re
 function armyMinimum(id,o){const v=o.armyMin?.[id];return Number.isFinite(v)?v:id==='siegeBarracks'?(o.siegeMin??100):100;}
 function armyNeed(b,o){return b.happyMax*armyMinimum(b.id,o)/100;}
 function armyGain(b,before,after,o){const limit=armyNeed(b,o);return (Math.min(after,limit)-Math.min(before,limit))/Math.max(1,b.happyMax);}
-function evaluate(list,o){let armyDeficit=0;let food=0,food24=0,excess=0,consumed=0,coins=0,goods=0,oldGoods=0,available=0,needed=0,army=0,armyCount=0,full=0,happyCount=0;const byType={},byType24={},details=[];let oldGoods24=0;for(const b of list){const raw=rawHappiness(b,list),happy=Math.min(raw,b.happyMax),fraction=b.happyMax?happy/b.happyMax:1;available+=b.workers;needed+=b.needs;const effective=hours(b,o);food+=hourly(b,happy,'food')*effective;food24+=hourly(b,happy,'food')*24;if(b.happyMax){excess+=Math.max(0,raw-b.happyMax);consumed+=happy;}coins+=hourly(b,happy,'coins')*effective;let output=0;if(b.kind==='workshop'){const resource=b.rewards[0]?.resource;output=resource?hourly(b,happy,resource)*effective:0;goods+=output;const output24=resource?hourly(b,happy,resource)*24:0;byType24[b.id]=(byType24[b.id]||0)+output24;if(b.oldWorkshop){oldGoods+=output;oldGoods24+=output24;}byType[b.id]=(byType[b.id]||0)+output;}if(b.kind==='barracks'){army+=fraction;armyCount++;armyDeficit+=Math.max(0,armyNeed(b,o)-happy)/Math.max(1,b.happyMax);}if(b.happyMax){happyCount++;if(fraction>=.999)full++;}details.push({id:b.uid,happy,raw,excess:Math.max(0,raw-b.happyMax),fraction,food:hourly(b,happy,'food')*effective,goods:output});}
+// 8.63 ocena przyrostowa (narada 02.12.2026; Marek: „2 miejsca, czyli zmienione i zmieniane, a i b”). Szczęście każdego
+// budynku jest brane z jednej z ostatnich ocen, chyba że sięga go źródło, które zniknęło (a) albo się pojawiło (b) —
+// wtedy liczymy je od nowa. Wynik jest identyczny z pełnym liczeniem (test różnicowy w tests/incremental.test.mjs).
+let incremental=true;const RAW_CACHE=[];
+// Klucz = położenie i obrys (w poprawnym mieście jednoznaczny); rodzaj budynku i jego punkty sprawdzamy przy odczycie.
+const rawKey=b=>b.x+b.y*64+b.w*4096+b.h*262144;
+const sameKind=(a,b)=>a.id===b.id&&(a.points||0)===(b.points||0)&&(a.range||0)===(b.range||0)&&(a.happyMax||0)===(b.happyMax||0);
+function useIncremental(on){incremental=!!on;RAW_CACHE.length=0;}
+function rawAll(list){
+ const full=()=>list.map(b=>rawHappiness(b,list));
+ if(!incremental||list.length<8)return full();
+ const at=new Map(),sources=[];for(const b of list){const k=rawKey(b);if(at.has(k))return full();at.set(k,b);if(b.points)sources.push(b);}
+ let base=null,changed=null;
+ for(const c of RAW_CACHE){const d=[];for(const b of sources){const old=c.at.get(rawKey(b));if(!old||!sameKind(old,b))d.push(b);}for(const b of c.sources){const now=at.get(rawKey(b));if(!now||!sameKind(now,b))d.push(b);}if(!changed||d.length<changed.length){base=c;changed=d;}}
+ let raw;
+ if(!base||changed.length>list.length/4)raw=full();
+ else{work(list.length*(changed.length+1)*6.4e-6,false);raw=new Array(list.length);for(let i=0;i<list.length;i++){const b=list[i],old=base.at.get(rawKey(b));raw[i]=old&&sameKind(old,b)&&!changed.some(p=>p!==b&&reaches(p,b))?base.raw.get(old):rawHappiness(b,list);}}
+ const values=new Map();list.forEach((b,i)=>values.set(b,raw[i]));
+ RAW_CACHE.unshift({at,sources,raw:values});if(RAW_CACHE.length>3)RAW_CACHE.pop();
+ return raw;
+}
+function evaluate(list,o){work(.02);const raws=rawAll(list);let at=0;let armyDeficit=0;let food=0,food24=0,excess=0,consumed=0,coins=0,goods=0,oldGoods=0,available=0,needed=0,army=0,armyCount=0,full=0,happyCount=0;const byType={},byType24={},details=[];let oldGoods24=0;for(const b of list){const raw=raws[at++],happy=Math.min(raw,b.happyMax),fraction=b.happyMax?happy/b.happyMax:1;available+=b.workers;needed+=b.needs;const effective=hours(b,o);food+=hourly(b,happy,'food')*effective;food24+=hourly(b,happy,'food')*24;if(b.happyMax){excess+=Math.max(0,raw-b.happyMax);consumed+=happy;}coins+=hourly(b,happy,'coins')*effective;let output=0;if(b.kind==='workshop'){const resource=b.rewards[0]?.resource;output=resource?hourly(b,happy,resource)*effective:0;goods+=output;const output24=resource?hourly(b,happy,resource)*24:0;byType24[b.id]=(byType24[b.id]||0)+output24;if(b.oldWorkshop){oldGoods+=output;oldGoods24+=output24;}byType[b.id]=(byType[b.id]||0)+output;}if(b.kind==='barracks'){army+=fraction;armyCount++;armyDeficit+=Math.max(0,armyNeed(b,o)-happy)/Math.max(1,b.happyMax);}if(b.happyMax){happyCount++;if(fraction>=.999)full++;}details.push({id:b.uid,happy,raw,excess:Math.max(0,raw-b.happyMax),fraction,food:hourly(b,happy,'food')*effective,goods:output});}
 const converted=Math.min(o.sparkCap,oldGoods);const sparks=Math.floor(converted/o.goodsPerBatch)*o.sparksPerBatch;
 return {armyDeficit,food,food24,oldGoods24,byType24,...fountainCoverage(list),sparks24:Math.floor(Math.min(o.sparkCap,oldGoods24)/o.goodsPerBatch)*o.sparksPerBatch,excess,consumed,coins,goods,oldGoods,sparks,converted,available,needed,spare:available-needed,army:armyCount?army/armyCount:1,full,happyCount,byType,details,used:list.reduce((s,b)=>s+b.w*b.h,0),buildings:list.length};}
-function validateOptions(o){if(o.siegeMin!==undefined&&(!Number.isFinite(o.siegeMin)||o.siegeMin<90||o.siegeMin>100))throw Error('Minimum szczęścia oblężniczych musi wynosić od 90% do 100%.');if(o.armyMin!==undefined&&(!o.armyMin||typeof o.armyMin!=='object'||Object.entries(o.armyMin).some(([id,v])=>!mandatory.includes(id)||!id.endsWith('Barracks')||!Number.isInteger(v)||v<0||v>100)))throw Error('Minimum szczęścia koszar musi wynosić od 0% do 100%.');if(o.ownedFarms!==undefined&&(!o.ownedFarms||typeof o.ownedFarms!=='object'||Object.entries(o.ownedFarms).some(([id,v])=>!FARM_KINDS.includes(id)||!Number.isInteger(v)||v<0||v>80)))throw Error('Liczba posiadanych farm musi wynosić od 0 do 80.');if(o.searchSeconds!==undefined&&![30,60,120,300,600].includes(o.searchSeconds))throw Error('Wybierz 30 s, 1, 2, 5 albo 10 minut szukania.');if(o.engineMode!==undefined&&!engineModes.includes(o.engineMode))throw Error('Nieznany silnik układania.');if(o.searchStarts!==undefined&&(!Number.isInteger(o.searchStarts)||o.searchStarts<3||o.searchStarts>12))throw Error('Nieprawidłowa dokładność wyszukiwania');if(o.workshopCounts){for(const id of currentFor(o))if(!Number.isInteger(o.workshopCounts[id])||o.workshopCounts[id]<0||o.workshopCounts[id]>20)throw Error('Nieprawidłowa liczba warsztatów');if(!Number.isInteger(o.oldCount)||o.oldCount<0||o.oldCount>50)throw Error('Nieprawidłowa liczba starych warsztatów');if(o.fuelGoods!==undefined&&(!Number.isFinite(o.fuelGoods)||o.fuelGoods<0||o.fuelGoods>100000))throw Error('Nieprawidłowa wartość: fuelGoods');for(const id of ['foodPerGood','foodPerSpark','goldPerBatch','goldSparksPerBatch','goldCap'])if(!Number.isFinite(o[id])||o[id]<(id==='goldPerBatch'?1:0)||o[id]>1e10)throw Error('Nieprawidłowy przelicznik: '+id);}if(!eraInfo(o).mandatory.includes('furnace')&&((o.goldCap||0)>0||(o.sparkCap||0)>0))throw Error('Piec nie jest dostępny w tej epoce — limity wymiany muszą wynosić zero.');if(o.oldCount&&!oldFor(o))throw Error('W tej epoce nie ma starszych warsztatów do wybranego wariantu pieca.');if(!Array.isArray(o.tiles)||o.tiles.length!==80||o.tiles.some(v=>typeof v!=='boolean'))throw Error('Zaznacz dostępny teren.');for(const [key,min,max] of [['interval',.25,16],['night',0,16],['goodsTarget',0,5000],['sparkCap',0,100000],['goodsPerBatch',1,10000],['sparksPerBatch',1,100000]])if(!Number.isFinite(o[key])||o[key]<min||o[key]>max)throw Error('Nieprawidłowa wartość: '+key);for(const v of Object.values(o.premium||{}))if(!Number.isInteger(v)||v<0||v>100)throw Error('Liczba premium musi być całkowita (0–100).');if(o.optional?.includes('collectableMinoanWatchtowerV2')&&(!Number.isInteger(o.towerLevel)||o.towerLevel<1||o.towerLevel>10))throw Error('Wybierz posiadany poziom Wieży Minojskiej.');if(o.fountain){const p=fountainProfile(o);if(!Number.isInteger(p.level)||p.level<1||p.level>100||!Number.isFinite(p.points)||p.points<1||!Number.isInteger(p.range)||p.range<1||p.range>10)throw Error('Nieprawidłowe dane Fontanny.');}for(const id of o.optional||[])if(!eraInfo(o).buildings.some(b=>b.id===id))throw Error('Budynek nie jest dostępny w tej epoce: '+id);}
+function validateOptions(o){if(o.siegeMin!==undefined&&(!Number.isFinite(o.siegeMin)||o.siegeMin<90||o.siegeMin>100))throw Error('Minimum szczęścia oblężniczych musi wynosić od 90% do 100%.');if(o.armyMin!==undefined&&(!o.armyMin||typeof o.armyMin!=='object'||Object.entries(o.armyMin).some(([id,v])=>!mandatory.includes(id)||!id.endsWith('Barracks')||!Number.isInteger(v)||v<0||v>100)))throw Error('Minimum szczęścia koszar musi wynosić od 0% do 100%.');if(o.ownedFarms!==undefined&&(!o.ownedFarms||typeof o.ownedFarms!=='object'||Object.entries(o.ownedFarms).some(([id,v])=>!FARM_KINDS.includes(id)||!Number.isInteger(v)||v<0||v>80)))throw Error('Liczba posiadanych farm musi wynosić od 0 do 80.');if(o.searchSeconds!==undefined&&![30,60,120,300,600,1800,3600].includes(o.searchSeconds))throw Error('Wybierz 30 s, 1, 2, 5, 10, 30 minut albo godzinę szukania.');if(o.engineMode!==undefined&&!engineModes.includes(o.engineMode))throw Error('Nieznany silnik układania.');if(o.searchStarts!==undefined&&(!Number.isInteger(o.searchStarts)||o.searchStarts<3||o.searchStarts>12))throw Error('Nieprawidłowa dokładność wyszukiwania');if(o.workshopCounts){for(const id of currentFor(o))if(!Number.isInteger(o.workshopCounts[id])||o.workshopCounts[id]<0||o.workshopCounts[id]>20)throw Error('Nieprawidłowa liczba warsztatów');if(!Number.isInteger(o.oldCount)||o.oldCount<0||o.oldCount>50)throw Error('Nieprawidłowa liczba starych warsztatów');if(o.fuelGoods!==undefined&&(!Number.isFinite(o.fuelGoods)||o.fuelGoods<0||o.fuelGoods>100000))throw Error('Nieprawidłowa wartość: fuelGoods');for(const id of ['foodPerGood','foodPerSpark','goldPerBatch','goldSparksPerBatch','goldCap'])if(!Number.isFinite(o[id])||o[id]<(id==='goldPerBatch'?1:0)||o[id]>1e10)throw Error('Nieprawidłowy przelicznik: '+id);}if(!eraInfo(o).mandatory.includes('furnace')&&((o.goldCap||0)>0||(o.sparkCap||0)>0))throw Error('Piec nie jest dostępny w tej epoce — limity wymiany muszą wynosić zero.');if(o.oldCount&&!oldFor(o))throw Error('W tej epoce nie ma starszych warsztatów do wybranego wariantu pieca.');if(!Array.isArray(o.tiles)||o.tiles.length!==80||o.tiles.some(v=>typeof v!=='boolean'))throw Error('Zaznacz dostępny teren.');for(const [key,min,max] of [['interval',.25,16],['night',0,16],['goodsTarget',0,5000],['sparkCap',0,100000],['goodsPerBatch',1,10000],['sparksPerBatch',1,100000]])if(!Number.isFinite(o[key])||o[key]<min||o[key]>max)throw Error('Nieprawidłowa wartość: '+key);for(const v of Object.values(o.premium||{}))if(!Number.isInteger(v)||v<0||v>100)throw Error('Liczba premium musi być całkowita (0–100).');if(o.optional?.includes('collectableMinoanWatchtowerV2')&&(!Number.isInteger(o.towerLevel)||o.towerLevel<1||o.towerLevel>10))throw Error('Wybierz posiadany poziom Wieży Minojskiej.');if(o.fountain){const p=fountainProfile(o);if(!Number.isInteger(p.level)||p.level<1||p.level>100||!Number.isFinite(p.points)||p.points<1||!Number.isInteger(p.range)||p.range<1||p.range>10)throw Error('Nieprawidłowe dane Fontanny.');}for(const id of o.optional||[])if(!eraInfo(o).buildings.some(b=>b.id===id))throw Error('Budynek nie jest dostępny w tej epoce: '+id);}
 function development(s,o){return o.balanced?s.byType24:s.byType;}
 function fuel(s,o){return o.balanced?s.oldGoods24:s.oldGoods;}
 // Buildings the player ticks in the form. DominikRahl, 16.09.2026: an unticked academy stayed on the map,
 // because validation demanded the ticked ones but tolerated the rest. Now an unticked one is a fault,
 // so a continued search adapts the previous city (which drops surplus) instead of keeping it as is.
 const OPTIONAL_IDS=['collectableSchoolV2','collectableArchitectsStudioV2','heroAcademy','collectableMinoanWatchtowerV2'];
-function validate(list,o,cat){const grid=mask(o.tiles),counts={};for(const b of list){if(!cat[b.id])return 'Nieznany budynek';const def=cat[b.id];if(!((b.w===def.w&&b.h===def.h)||(b.w===def.h&&b.h===def.w)))return 'Błędne wymiary';if(!Number.isInteger(b.x)||!Number.isInteger(b.y)||!fits(grid,b.x,b.y,b.w,b.h))return 'Budynek poza terenem lub kolizja';paint(grid,b,1);counts[b.id]=(counts[b.id]||0)+1;}for(const id of [...mandatoryFor(o),...o.optional,...(o.fountain?['fountain']:[])])if(counts[id]!==1)return 'Brak wymaganego budynku: '+id;for(const id of OPTIONAL_IDS)if(counts[id]&&!(o.optional||[]).includes(id))return 'Budynek niezaznaczony: '+id;
+function validate(list,o,cat){work(.13);const grid=mask(o.tiles),counts={};for(const b of list){if(!cat[b.id])return 'Nieznany budynek';const def=cat[b.id];if(!((b.w===def.w&&b.h===def.h)||(b.w===def.h&&b.h===def.w)))return 'Błędne wymiary';if(!Number.isInteger(b.x)||!Number.isInteger(b.y)||!fits(grid,b.x,b.y,b.w,b.h))return 'Budynek poza terenem lub kolizja';paint(grid,b,1);counts[b.id]=(counts[b.id]||0)+1;}for(const id of [...mandatoryFor(o),...o.optional,...(o.fountain?['fountain']:[])])if(counts[id]!==1)return 'Brak wymaganego budynku: '+id;for(const id of OPTIONAL_IDS)if(counts[id]&&!(o.optional||[]).includes(id))return 'Budynek niezaznaczony: '+id;
 // Marek, 20.09.2026: "two cultures of the same size touching is always an error, there is always a better solution" — with the
 // layout rules on, such a city is not valid at all; the repairs must replace one of the pair.
 if(o.enforceLayout){const src=list.filter(b=>b.points);for(let i=0;i<src.length;i++)for(let j=i+1;j<src.length;j++)if(sameCultureClass(src[i],src[j])&&neighbours(src[i],src[j]))return 'Dwie kultury tej samej wielkości stykają się bokiem';for(const s of src)if(crowdsBarracks(s,list))return 'Stłoczona mała kultura przy koszarach';}if(counts.fountain&&!o.fountain)return 'Budynek niezaznaczony: fountain';for(const [id,n] of Object.entries(o.premium))if((counts[id]||0)!==n)return 'Nie zachowano premium: '+id;if(o.enforceLayout)for(const [id,n] of Object.entries(o.ownedFarms||{}))if(n>0&&(counts[id]||0)<Math.ceil(n*OWNED_SHARE))return 'Za mało posiadanych farm w mieście: '+id;const s=evaluate(list,o);if(s.spare<0)return 'Brak pracowników';if(o.fullArmy&&s.armyDeficit>1e-5)return 'Koszary nie osiągają wymaganego szczęścia';if(o.workshopCounts){for(const id of currentFor(o))if((counts[id]||0)!==o.workshopCounts[id])return 'Nie zachowano liczby warsztatów: '+id;if((list.filter(b=>b.oldWorkshop).length)!==o.oldCount)return 'Nie zachowano liczby starych warsztatów';if(o.requireFuel&&s.oldGoods+.01<o.sparkCap)return 'Za mało odbieranych towarów do pieca';return null;}if(o.balanced&&s.oldGoods24+.01<o.sparkCap)return 'Za mało produkcji starych towarów na pełny limit pieca';if(currentFor(o).some(id=>(development(s,o)[id]||0)+.01<o.goodsTarget))return 'Nie osiągnięto celu towarów';return null;}
@@ -214,7 +249,7 @@ function searchCity(cat,o,oldCount,seed,deadline=Infinity){
   if(refill)out=houseFill(out);return out;
  }
  function supplies(rounds=1){
-  for(let round=0;round<rounds&&Date.now()<deadline;round++){
+  for(let round=0;round<rounds&&now()<deadline;round++){
    let best=null,bestValue=value;
    const targets=list.filter(b=>b.happyMax),raw=new Map(targets.map(b=>[b,rawHappiness(b,list)]));
    const placements=[];
@@ -235,7 +270,7 @@ function searchCity(cat,o,oldCount,seed,deadline=Infinity){
   }
  }
  function farms(){
-  if(Date.now()>=deadline)return false;
+  if(now()>=deadline)return false;
   const candidates=[];
   for(const id of farmOrder(o,list,seed%3===2?[otherFarm(preferredFarm(cat,o)),preferredFarm(cat,o)]:[preferredFarm(cat,o),otherFarm(preferredFarm(cat,o))],true)){
    const def=cat[id];if(!def)continue;for(const [w,h] of def.w===def.h?[[def.w,def.h]]:[[def.w,def.h],[def.h,def.w]])for(let y=0;y<=H-h;y++)for(let x=0;x<=W-w;x++){
@@ -260,7 +295,7 @@ function searchCity(cat,o,oldCount,seed,deadline=Infinity){
  // Exchange equally sized producers, homes and supply across the entire city.
  // Cooling accepts temporary setbacks, then returns the best feasible state encountered.
  let bestList=list,bestS=s,bestUtility=value;
- for(let step=0;step<7000&&Date.now()<deadline;step++){
+ for(let step=0;step<7000&&now()<deadline;step++){
   const a=list[Math.floor(rng()*list.length)],same=list.filter(b=>b!==a&&((b.w===a.w&&b.h===a.h)||(b.w===a.h&&b.h===a.w)));
   if(!same.length)continue;const b=same[Math.floor(rng()*same.length)];if(a.id===b.id||a.id==='fountain'||b.id==='fountain')continue;
   const candidate=list.map(t=>t===a?{...a,x:b.x,y:b.y,w:b.w,h:b.h}:t===b?{...b,x:a.x,y:a.y,w:a.w,h:a.h}:t),ns=stats(candidate),v=utility(ns);
@@ -272,7 +307,7 @@ function searchCity(cat,o,oldCount,seed,deadline=Infinity){
  // Variable-size neighbourhood: relocate or resize a farm, remove only adjustable
  // housing/supply at the destination, then repack the vacated tiles. This changes
  // the geometry itself rather than merely exchanging labels on existing footprints.
- for(let step=0;step<1200&&Date.now()<deadline;step++){
+ for(let step=0;step<1200&&now()<deadline;step++){
   const movable=list.filter(b=>b.kind==='farm'&&!b.premium);if(!movable.length)break;
   const old=movable[Math.floor(rng()*movable.length)];
   const id=farmQuota(o,list.filter(b=>b!==old))||(rng()<.3?(old.id==='ruralFarm'?'domesticFarm':'ruralFarm'):old.id),def=cat[id],rotate=rng()<.5;
@@ -293,7 +328,7 @@ function searchCity(cat,o,oldCount,seed,deadline=Infinity){
  // Trade a source's occupied plot for smaller sources in genuine empty pockets.
  // This can free housing capacity and let another farm fit; zero-benefit filler is not kept.
  for(const source of [...list].filter(b=>b.kind==='happiness'&&!b.premium&&b.w*b.h>=4)){
-  if(Date.now()>=deadline)break;
+  if(now()>=deadline)break;
   if(!list.includes(source))continue;
   let candidate=houseFill(list.filter(b=>b!==source));
   for(let k=0;k<3;k++){
@@ -334,7 +369,7 @@ function edgeBandStarter(cat,o,oldCount,seed,deadline=Infinity){
   // Include housing for the farms even before selecting the channel pattern.
   if(width*height+reserved+columns*height/fh*farm.needs*4>area-32)continue;
   for(let y=0;y<=tall-height;y+=2)for(let x=0;x<=wide-width;x+=2){
-   if(Date.now()>=deadline)return null;
+   if(now()>=deadline)return null;
    let boundary=true;for(let yy=y;yy<y+height;yy++)if(x&&localTerrain[yy*wide+x-1]===0){boundary=false;break;}
    if(!boundary)continue;const box=world(x,y,width,height);if(!fits(terrain,box.x,box.y,box.w,box.h))continue;
    boxes.push({x,y,width,height,columns,score:columns*height/fh});
@@ -354,7 +389,7 @@ function edgeBandStarter(cat,o,oldCount,seed,deadline=Infinity){
  for(let col=0;col<=box.columns;col++){
   const u=channel+col*(fw+channel),states=Array.from({length:box.height+1},()=>[]);states[0]=[{list:[],score:score(list)}];
   for(let y=0;y<box.height;y++)for(const state of states[y]){
-   if(Date.now()>=deadline)return null;
+   if(now()>=deadline)return null;
    for(const id of ['smallHome','moderateCulture','compactCulture']){
     if(id==='compactCulture'&&state.list.at(-1)?.id==='compactCulture')continue;
     const def=cat[id],w=channel,h=def.w*def.h/channel;if(!Number.isInteger(h)||y+h>box.height)continue;
@@ -370,7 +405,7 @@ function edgeBandStarter(cat,o,oldCount,seed,deadline=Infinity){
  return {list,info:{kind:'boundary-first',turn,columns:box.columns,farms:box.columns*box.height/fh,footprint:world(box.x,box.y,box.width,box.height),patterns,initialValue:equivalent(evaluate(list,o),o).total}};
 }
 function searchEdgeBands(cat,o,oldCount,seed,deadline=Infinity){
- const starter=edgeBandStarter(cat,o,oldCount,seed,Math.min(deadline,Date.now()+1500));if(!starter)return null;
+ const starter=edgeBandStarter(cat,o,oldCount,seed,Math.min(deadline,now()+1500));if(!starter)return null;
  return searchFrontiers(cat,o,oldCount,seed,deadline,starter);
 }
 
@@ -459,7 +494,7 @@ function swapFarmsForProducers(list,missing,o){
 // farm is released (Marek, 15.09.2026: the pasted start was excellent, keep it).
 function feedBarracks(list,cat,o,deadline=Infinity){
  let out=list.map(b=>({...b}));const ids=['moderateCulture','compactCulture','littleCulture'].filter(id=>cat[id]),terrain=mask(o.tiles);
- for(let step=0;step<40&&Date.now()<deadline;step++){
+ for(let step=0;step<40&&now()<deadline;step++){
   const army=out.filter(b=>b.kind==='barracks'),raw=new Map(army.map(b=>[b,rawHappiness(b,out)]));
   const hungry=army.filter(b=>raw.get(b)+1e-6<armyNeed(b,o));if(!hungry.length)break;
   const owner=new Int16Array(N);owner.fill(-1);out.forEach((b,i)=>paint(owner,b,i));
@@ -493,19 +528,19 @@ function searchPattern(cat,o,oldCount,seed,deadline=Infinity,pattern){
  base.list=swapped.list;base.info.swapped=wanted.length-missing.length;base.info.farms=base.list.filter(b=>b.kind==='farm').length;
  // Ordinary pockets become homes at once; remaining holes are retiled with the bounded exact search.
  const fillPockets=list=>{const grid=terrain.slice();list.forEach(b=>paint(grid,b,1));let uid=Math.max(0,...list.map(b=>b.uid))+1;const out=[...list];for(let y=0;y<H;y++)for(let x=0;x<W;x++)for(const id of ['smallHome','averageHome'])if(cat[id]&&fits(grid,x,y,cat[id].w,cat[id].h)){const b={...cat[id],x,y,uid:uid++};out.push(b);paint(grid,b,1);break;}return out;};
- const retileHoles=c=>{let best=c;for(const i of layoutQuality(best.list,settings).freeCells){if(Date.now()>=deadline)break;const cost=layoutQuality(best.list,settings).cost;for(const radius of [2,3,4]){const x=Math.max(0,i%W-radius),y=Math.max(0,Math.floor(i/W)-radius),region={x,y,w:Math.min(W-x,2*radius+2),h:Math.min(H-y,2*radius+2)};const list=packHomes(best.list,cat,settings,region,Math.min(deadline,Date.now()+40));if(list&&!validate(list,settings,cat)&&layoutQuality(list,settings).cost<cost){best={...best,list,stats:measure(list)};break;}}}return best;};
+ const retileHoles=c=>{let best=c;for(const i of layoutQuality(best.list,settings).freeCells){if(now()>=deadline)break;const cost=layoutQuality(best.list,settings).cost;for(const radius of [2,3,4]){const x=Math.max(0,i%W-radius),y=Math.max(0,Math.floor(i/W)-radius),region={x,y,w:Math.min(W-x,2*radius+2),h:Math.min(H-y,2*radius+2)};const list=packHomes(best.list,cat,settings,region,Math.min(deadline,now()+40));if(list&&!validate(list,settings,cat)&&layoutQuality(list,settings).cost<cost){best={...best,list,stats:measure(list)};break;}}}return best;};
  let starter=base,released=0;
- for(let round=0;round<8&&Date.now()<deadline;round++){
+ for(let round=0;round<8&&now()<deadline;round++){
   const placed=placeMissing(starter.list,missing,terrain);
   if(placed){
    let list=fillPockets(placed.map(({edgeBand,...b},i)=>({...b,uid:i+1})));
-   if(settings.fullArmy)list=fillPockets(feedBarracks(list,cat,settings,Math.min(deadline,Date.now()+1500)));
+   if(settings.fullArmy)list=fillPockets(feedBarracks(list,cat,settings,Math.min(deadline,now()+1500)));
    let c={list,options:settings,oldCount,seed:Number.isSafeInteger(seed)&&seed>0?seed:1,districtAttempts:0,pattern:'pattern',examined:1};
    c.stats=measure(c.list);
-   const budget=Math.max(1,deadline-Date.now());
-   if(validate(c.list,settings,cat)||!layoutQuality(c.list,settings).complete)c=repairSourceBlocks(c,cat,Math.min(deadline,Date.now()+Math.min(2500,budget*.3)));
-   if(validate(c.list,settings,cat))c=repairLayout(c,cat,Math.min(deadline,Date.now()+Math.min(1500,budget*.2)));
-   if(validate(c.list,settings,cat))c=rebuildDistricts(c,cat,Math.min(deadline,Date.now()+Math.min(6000,budget*.6)));
+   const budget=Math.max(1,deadline-now());
+   if(validate(c.list,settings,cat)||!layoutQuality(c.list,settings).complete)c=repairSourceBlocks(c,cat,Math.min(deadline,now()+Math.min(2500,budget*.3)));
+   if(validate(c.list,settings,cat))c=repairLayout(c,cat,Math.min(deadline,now()+Math.min(1500,budget*.2)));
+   if(validate(c.list,settings,cat))c=rebuildDistricts(c,cat,Math.min(deadline,now()+Math.min(6000,budget*.6)));
    // Fill the holes left by trimming and eviction before the city competes on layout cost.
    if(!validate(c.list,settings,cat)&&!layoutQuality(c.list,settings).complete)c=retileHoles(c);
    if(!validate(c.list,settings,cat))return {...c,pattern:'pattern',schemeOrigin:{...base.info,released,rounds:round+1}};
@@ -675,7 +710,7 @@ function searchFrontiers(cat,o,oldCount,seed,deadline=Infinity,starter=null){
  // Vary farm count as well as geometry. Each attempt repacks every requirement.
  const counts=[...new Set([upper,upper-2,upper-4,upper-6,upper-8,upper-10,upper-13,0].map(n=>Math.max(0,n)))];
  for(const count of counts){
-  if(Date.now()>=deadline)break;
+  if(now()>=deadline)break;
   if(rows&&count<Math.floor(upper*.65))continue;
   let list=[],grid=terrain.slice();const put=p=>{const b=make(p.id,p);list.push(b);paint(grid,b,1);};
   if(starter)for(const b of starter.list)put({...b,edgeBand:b.edgeBand!==false});
@@ -766,17 +801,17 @@ function searchFrontiers(cat,o,oldCount,seed,deadline=Infinity,starter=null){
   let c={list:supported.list,stats:supported.s,oldCount,seed,pattern:'frontiers',options:requirements,examined};
   // Judge complete row proposals before discarding lower-count alternatives.
   // Previously a high-output proposal with unfillable holes could win every retry.
-  if(rows||starter){c.rowSlots=rowSlots(c.list.filter(b=>!starter||b.edgeBand));c=repairLayout(c,cat,Math.min(deadline,Date.now()+450));}
+  if(rows||starter){c.rowSlots=rowSlots(c.list.filter(b=>!starter||b.edgeBand));c=repairLayout(c,cat,Math.min(deadline,now()+450));}
   if(!best||((rows||starter)?betterLayout(c,best,requirements):c.stats.equivalent.total>best.stats.equivalent.total))best=c;
  }
- if(best&&starter){const c={...best,pattern:'edge-bands',edgeOrigin:starter.info,rowSlots:rowSlots(best.list.filter(b=>b.edgeBand)),groupRepairs:0};return repairLayout(c,cat,Math.min(deadline,Date.now()+1500));}
- if(best&&rows){const c={...best,pattern:o.engineMode,rowSlots:rowSlots(best.list),groupRepairs:0};return repairLayout(c,cat,Math.min(deadline,Date.now()+1500));}
+ if(best&&starter){const c={...best,pattern:'edge-bands',edgeOrigin:starter.info,rowSlots:rowSlots(best.list.filter(b=>b.edgeBand)),groupRepairs:0};return repairLayout(c,cat,Math.min(deadline,now()+1500));}
+ if(best&&rows){const c={...best,pattern:o.engineMode,rowSlots:rowSlots(best.list),groupRepairs:0};return repairLayout(c,cat,Math.min(deadline,now()+1500));}
  if(best){
   let accepted=0;
   // Rebuild whole windows across the meeting line and elsewhere. Every contained
   // building can move, including administration, barracks and the fountain.
   // Surrounding rectangles stay intact; mandatory/premium counts stay exact.
-  for(let step=0;step<90&&Date.now()<deadline;step++){
+  for(let step=0;step<90&&now()<deadline;step++){
    const g=gridOf(best.list),holes=[];for(let n=0;n<N;n++)if(g[n]===0)holes.push(n);
    const anchor=holes.length&&step%2===0?holes[Math.floor(rng()*holes.length)]:Math.floor(rng()*N);
    const w=8+Math.floor(rng()*9),h=6+Math.floor(rng()*9),x=Math.max(0,Math.min(W-w,anchor%W-Math.floor(w/2))),y=Math.max(0,Math.min(H-h,Math.floor(anchor/W)-Math.floor(h/2)));
@@ -795,13 +830,13 @@ function searchFrontiers(cat,o,oldCount,seed,deadline=Infinity,starter=null){
    }if(failed)continue;
    const next=fillHomes(candidate),s=measure(next);
    if(s.spare<0||o.fullArmy&&s.armyDeficit>1e-5||o.requireFuel&&s.oldGoods+.01<o.sparkCap)continue;
-   const delta=s.equivalent.total-best.stats.equivalent.total;
+  const delta=s.equivalent.total-best.stats.equivalent.total;
    if(delta>.001||Math.abs(delta)<.001&&s.used>best.stats.used){best={...best,list:next,stats:s};accepted++;}
   }
   // Replace an oversized source with a smaller rectangle when capped output
   // remains intact. Freed cells can join existing holes and become housing.
   for(const source of [...best.list].filter(b=>b.kind==='happiness'&&!b.premium)){
-   if(Date.now()>=deadline)break;
+   if(now()>=deadline)break;
    const base=best.list.filter(b=>b!==source),g=gridOf(base),candidates=[base];
    for(const id of ['compactCulture','littleCulture']){
     const def=cat[id];if(!def)continue;if(def.w*def.h>=source.w*source.h)continue;
@@ -814,7 +849,7 @@ function searchFrontiers(cat,o,oldCount,seed,deadline=Infinity,starter=null){
    }
   }
   best.examined=examined;best.groupRepairs=accepted;
-  best=repairLayout(best,cat,Math.min(deadline,Date.now()+750),true);
+  best=repairLayout(best,cat,Math.min(deadline,now()+750),true);
   if(validate(best.list,best.options,cat))return null;
  }return best;
 }
@@ -959,16 +994,16 @@ function searchShelves(cat,o,oldCount,seed,deadline=Infinity){
    if(!p)return null;put(p.id,p);
   }
   list=fillHomes(list);let s=measure(list);
-  if(o.fullArmy&&s.armyDeficit>1e-5){list=fillHomes(feedBarracks(list,cat,o,Math.min(deadline,Date.now()+300)));s=measure(list);}
+  if(o.fullArmy&&s.armyDeficit>1e-5){list=fillHomes(feedBarracks(list,cat,o,Math.min(deadline,now()+300)));s=measure(list);}
   return {list,s,error:validate(list,requirements,cat),farms,phi};
  }
  let best=null;
  const phis=[...Array(period).keys()].sort(()=>rng()-.5);
  for(const phi of phis){
-  if(Date.now()>=deadline)break;
+  if(now()>=deadline)break;
   // The farm count: cut by the worker deficit, then add one at a time while the workers allow it.
   let cap=upper;const tried=new Set();
-  for(let k=0;k<8&&Date.now()<deadline;k++){
+  for(let k=0;k<8&&now()<deadline;k++){
    if(tried.has(cap))break;tried.add(cap);
    const r=attempt(phi,cap);
    if(root.HOH_DEBUG_SHELVES)console.log('  plan',transposed?'pion':'poziom','faza',phi,'cap',cap,r?'farm '+r.farms+' wolnych prac. '+r.s.spare+' '+(r.error||'OK '+Math.round(r.s.equivalent.total)):'brak');
@@ -982,7 +1017,7 @@ function searchShelves(cat,o,oldCount,seed,deadline=Infinity){
  }
  if(!best)return null;
  best.examined=examined;best.rowSlots=rowSlots(best.list);best.groupRepairs=0;
- return repairLayout(best,cat,Math.min(deadline,Date.now()+450));
+ return repairLayout(best,cat,Math.min(deadline,now()+450));
 }
 async function generate(data,input,progress=()=>{}){
  const {seedLayouts=[],patterns=[],...settings}=input;const o=normalized(settings);validateOptions(o);const cat=prepare(data,o);
@@ -996,7 +1031,7 @@ async function generate(data,input,progress=()=>{}){
  for(const plan of plans){let best=null;for(let seed=1;seed<=starts;seed++){
   const c=searchCity(cat,{...o,requireFuel:plan.title!=='Twój cel'},plan.count,seed);tried+=c?.examined||0;
   if(c&&(!best||c.stats.equivalent.total>best.stats.equivalent.total))best=c;
-  progress(++done,total);await new Promise(resolve=>setTimeout(resolve,0));
+  progress(++done,total);await pause();
  }if(best){best.title=plan.title;choices.push(best);}else warnings.push('Nie znaleziono poprawnego układu: '+plan.title+'. To wynik ograniczonego wyszukiwania, nie dowód, że miasto się nie mieści.');}
  if(!choices.length)throw Error('Nie znalazłem poprawnego układu w tym przebiegu. Wymagania pozostają zachowane. '+warnings.join(' '));
  return {choices,cat,tried,frontier:choices.length,warnings,balanced:false,searchVersion:7};
@@ -1009,11 +1044,11 @@ function relocateAdministration(choice,cat,deadline=Infinity){
  const admins=choice.list.filter(b=>b.id==='furnace'),current=qualityMemo(o);
  const measure=list=>{const s=evaluate(list,o);s.equivalent=equivalent(s,o);return s;};
  for(const original of admins){
-  if(Date.now()>=deadline)break;
+  if(now()>=deadline)break;
   const b=best.list.find(t=>t.uid===original.uid);if(!b)continue;const fed=rawHappiness(b,best.list)>0;
   const proposals=[];
   for(let y=0;y<=H-b.h;y++)for(let x=0;x<=W-b.w;x++){
-   if(Date.now()>=deadline)break;
+   if(now()>=deadline)break;
    const p={...b,x,y};if(overlap(p,b)||!fits(terrain,x,y,b.w,b.h))continue;
    const homes=best.list.filter(t=>overlap(t,p));
    if(!homes.length||homes.some(t=>t.kind!=='home'||t.premium||t.x<x||t.y<y||t.x+t.w>x+b.w||t.y+t.h>y+b.h))continue;
@@ -1027,7 +1062,7 @@ function relocateAdministration(choice,cat,deadline=Infinity){
   }
   proposals.sort((a,b)=>b.gain-a.gain||b.together-a.together);
   for(const {p,homes,moved,gain} of proposals.slice(0,40)){
-   if(Date.now()>=deadline)break;
+   if(now()>=deadline)break;
    const list=best.list.filter(t=>t!==b&&!homes.includes(t)).concat(p,moved);
    if(!preservesRows(list,choice.rowSlots)||validate(list,o,cat))continue;
    const stats=measure(list);
@@ -1035,7 +1070,7 @@ function relocateAdministration(choice,cat,deadline=Infinity){
    if(!cat.moderateCulture)continue;
    let combo=null;
    for(const t of list.filter(t=>t.kind==='home'&&!t.premium&&t.w===2&&t.h===2&&moved.some(m=>m===t||neighbours(m,t)))){
-    if(Date.now()>=deadline)break;
+    if(now()>=deadline)break;
     const square={...cat.moderateCulture,x:t.x,y:t.y,uid:uid++};
     if(o.enforceLayout&&(atEdge(square,terrain)||list.some(u=>sameCultureClass(square,u)&&neighbours(square,u))))continue;
     const withSquare=list.filter(u=>u!==t).concat(square);
@@ -1056,7 +1091,7 @@ function premiumToBarracks(choice,cat,deadline=Infinity){
  const refillHomes=list=>{const out=[...list],g=terrain.slice();out.forEach(b=>paint(g,b,1));let uid=Math.max(0,...out.map(b=>b.uid))+1;for(let y=0;y<H;y++)for(let x=0;x<W;x++)for(const id of ['smallHome','averageHome'])if(cat[id]&&fits(g,x,y,cat[id].w,cat[id].h)){const b={...cat[id],x,y,uid:uid++};out.push(b);paint(g,b,1);break;}return fillHoles(out,cat,o);};
  const army=choice.list.filter(b=>b.kind==='barracks');if(army.length<2)return {...choice,premiumMoves:choice.premiumMoves||0};
  for(const original of choice.list.filter(b=>b.points&&(b.premium||b.id==='fountain'))){
-  if(Date.now()>=deadline)break;
+  if(now()>=deadline)break;
   const prem=best.list.find(b=>b.uid===original.uid),need=prem?.id==='fountain'?3:2;if(!prem||army.filter(b=>reaches(prem,b)).length>=need)continue;
   const spots=[];
   for(const [w,h] of prem.w===prem.h?[[prem.w,prem.h]]:[[prem.w,prem.h],[prem.h,prem.w]])for(let y=0;y<=H-h;y++)for(let x=0;x<=W-w;x++){
@@ -1069,11 +1104,11 @@ function premiumToBarracks(choice,cat,deadline=Infinity){
   }
   spots.sort((a,b)=>b.reach-a.reach||a.hit.length-b.hit.length);
   for(const {p,hit} of spots.slice(0,12)){
-   if(Date.now()>=deadline)break;
+   if(now()>=deadline)break;
    let list=best.list.filter(b=>b!==prem&&!hit.includes(b)).concat(p);
    // Release ordinary culture around the barracks while the army stays fed and the value holds.
    const armyFloor=evaluate(best.list,o).armyDeficit+1e-5;
-   let changed=true;while(changed&&Date.now()<deadline){changed=false;const value=measure(list).equivalent.total;for(const s of list.filter(b=>b.points&&!b.premium&&b.id!=='fountain'&&b.id!=='collectableMinoanWatchtowerV2'&&army.some(a=>reaches(b,a)))){const t=list.filter(b=>b!==s);const st=evaluate(t,o);if(st.armyDeficit>armyFloor)continue;if(equivalent(st,o).total<value-.001)continue;list=t;changed=true;break;}}
+   let changed=true;while(changed&&now()<deadline){changed=false;const value=measure(list).equivalent.total;for(const s of list.filter(b=>b.points&&!b.premium&&b.id!=='fountain'&&b.id!=='collectableMinoanWatchtowerV2'&&army.some(a=>reaches(b,a)))){const t=list.filter(b=>b!==s);const st=evaluate(t,o);if(st.armyDeficit>armyFloor)continue;if(equivalent(st,o).total<value-.001)continue;list=t;changed=true;break;}}
    if(evaluate(list,o).armyDeficit>armyFloor)continue;
    list=refillHomes(list);
    if(!preservesRows(list,choice.rowSlots)||validate(list,o,cat))continue;
@@ -1118,11 +1153,11 @@ function fillHoles(list,cat,o){
  return out;
 }
 function refineHappiness(choice,cat,deadline=Infinity){
- const adminStart=Date.now();choice=relocateAdministration(choice,cat,Number.isFinite(deadline)?adminStart+Math.max(0,deadline-adminStart)*.15:adminStart+500);
+ const adminStart=now();choice=relocateAdministration(choice,cat,Number.isFinite(deadline)?adminStart+Math.max(0,deadline-adminStart)*.15:adminStart+500);
  const o=normalized(choice.options),terrain=mask(o.tiles);let best=choice,uid=Math.max(...choice.list.map(b=>b.uid))+1,checked=0,moves=0,channels=0,spacers=0,slides=0,spareMoves=0,sweeps=0;
  // Layout preferences may cost at most the band below the value this refinement started
  // from, never more, and no refinement move may open a hole.
- const anchor=choice.stats?.equivalent?.total||0,budgetLive=Date.now()<deadline;
+ const anchor=choice.stats?.equivalent?.total||0,budgetLive=now()<deadline;
  const thin=list=>list.filter(b=>['compactCulture','littleCulture'].includes(b.id)).length,current=qualityMemo(o);
  const gridOf=list=>{const g=terrain.slice();for(const b of list)paint(g,b,1);return g;};
  function refill(list){
@@ -1145,7 +1180,7 @@ function refineHappiness(choice,cat,deadline=Infinity){
  // needs is worker-neutral, so new cells get such packages first; the refill adds the homes around the farm.
  function spendSpareWorkers(until){
   let progress=true;
-  while(progress&&Date.now()<until){
+  while(progress&&now()<until){
    progress=false;const spare=best.stats.spare;const g0=gridOf(best.list);let freeTotal=0;for(let i=0;i<N;i++)if(!g0[i])freeTotal++;if(spare<1&&freeTotal<4)return;
    const first=preferredFarm(cat,o),kinds=[first,otherFarm(first)].filter(id=>cat[id]);
    const g=gridOf(best.list),producers=best.list.filter(b=>b.kind==='farm'||b.kind==='workshop'),candidates=[];
@@ -1158,7 +1193,7 @@ function refineHappiness(choice,cat,deadline=Infinity){
     candidates.push({p,hits,score:(inline?40:0)+free*2-lost*3-hits.length});
    }}
    candidates.sort((a,b)=>b.score-a.score);
-   for(const c of candidates.slice(0,24)){if(Date.now()>=until)return;const p={...c.p,uid:uid++};if(consider(fillHoles(refill(best.list.filter(b=>!c.hits.includes(b)).concat(p)),cat,o))){progress=true;spareMoves++;break;}}
+   for(const c of candidates.slice(0,24)){if(now()>=until)return;const p={...c.p,uid:uid++};if(consider(fillHoles(refill(best.list.filter(b=>!c.hits.includes(b)).concat(p)),cat,o))){progress=true;spareMoves++;break;}}
   }
  }
  // Marek, 16.09.2026: scan the map for the worst-scoring sectors and work there; a perfect sector is left alone.
@@ -1168,9 +1203,9 @@ function refineHappiness(choice,cat,deadline=Infinity){
   const waste=sectorWaste(best.list,o),order=[...waste.keys()].filter(k=>waste[k]>0).sort((a,b)=>waste[b]-waste[a]).slice(0,12);
   const inSector=(b,k)=>{const sx=(k%10)*4,sy=Math.floor(k/10)*4;return b.x<sx+4&&b.x+b.w>sx&&b.y<sy+4&&b.y+b.h>sy;};
   for(const k of order){
-   if(Date.now()>=until)return;
+   if(now()>=until)return;
    for(const src of best.list.filter(b=>b.kind==='happiness'&&!b.premium&&inSector(b,k))){
-    if(Date.now()>=until)return;const live=best.list.find(b=>b.uid===src.uid);if(!live)continue;
+    if(now()>=until)return;const live=best.list.find(b=>b.uid===src.uid);if(!live)continue;
     for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
      const moved=slideChain(best.list,live,dx,dy,terrain);if(moved&&consider(rebuild(moved.removed,moved.placed))){sweeps++;break;}
      const p={...live,x:live.x+dx,y:live.y+dy};if(!fits(terrain,p.x,p.y,p.w,p.h))continue;
@@ -1180,11 +1215,11 @@ function refineHappiness(choice,cat,deadline=Infinity){
    }
   }
   // Marek: farms "standing sideways" next to a row of culture — in a bad sector each rectangular producer tries a turn.
-  for(const k of order){if(Date.now()>=until)return;for(const b of best.list.filter(t=>(t.kind==='farm'||t.kind==='workshop')&&!t.premium&&t.w!==t.h&&inSector(t,k))){const live=best.list.find(t=>t.uid===b.uid);if(!live)continue;const g=gridOf(best.list.filter(t=>t!==live));if(fits(g,live.x,live.y,live.h,live.w)&&consider(best.list.filter(t=>t!==live).concat({...live,w:live.h,h:live.w})))sweeps++;}}
-  if(order.length>=2&&Date.now()<until){
+  for(const k of order){if(now()>=until)return;for(const b of best.list.filter(t=>(t.kind==='farm'||t.kind==='workshop')&&!t.premium&&t.w!==t.h&&inSector(t,k))){const live=best.list.find(t=>t.uid===b.uid);if(!live)continue;const g=gridOf(best.list.filter(t=>t!==live));if(fits(g,live.x,live.y,live.h,live.w)&&consider(best.list.filter(t=>t!==live).concat({...live,w:live.h,h:live.w})))sweeps++;}}
+  if(order.length>=2&&now()<until){
    const [k1,k2]=order,movable=b=>(b.kind==='home'||b.kind==='happiness'||b.kind==='farm')&&!b.premium;let tried=0;
    for(const a of best.list.filter(b=>movable(b)&&inSector(b,k1)))for(const b of best.list.filter(t=>movable(t)&&inSector(t,k2)&&t.w===a.w&&t.h===a.h&&t.id!==a.id)){
-    if(Date.now()>=until||++tried>40)return;const la=best.list.find(t=>t.uid===a.uid),lb=best.list.find(t=>t.uid===b.uid);if(!la||!lb)continue;
+    if(now()>=until||++tried>40)return;const la=best.list.find(t=>t.uid===a.uid),lb=best.list.find(t=>t.uid===b.uid);if(!la||!lb)continue;
     if(consider(best.list.filter(t=>t!==la&&t!==lb).concat({...la,x:lb.x,y:lb.y},{...lb,x:la.x,y:la.y}))){sweeps++;break;}
    }
   }
@@ -1195,9 +1230,9 @@ function refineHappiness(choice,cat,deadline=Infinity){
   const qcur=current(best.list);ql??=layoutQuality(list,o);
   // Marek, 20.09.2026: the better city always wins — a move may not open a hole; the value itself is judged by the ranking.
   if(ql.free>qcur.free)return false;
-  // Rows rule inside the refinement too: a move may not push loose producers past the current count or the tolerance.
-  if(ql.loose>Math.max(qcur.loose,Math.floor(ql.producers*LOOSE_SHARE)))return false;
   const delta=s.equivalent.total-best.stats.equivalent.total;
+  // 8.61 (Marek, 02.12.2026): a move may loosen a row only when the city gains value; rows win only for free.
+  if(ql.loose>qcur.loose&&delta<=.001)return false;
   if(keepValue&&delta<-.001)return false;
   const tie=Math.abs(delta)<.001;
   if(o.enforceLayout?betterLayout({list,stats:s},best,o,ql,qcur):delta>.001||tie&&(thin(list)<thin(best.list)||thin(list)===thin(best.list)&&(s.used>best.stats.used||s.used===best.stats.used&&s.excess<best.stats.excess))){best={...best,list,stats:s};uid=Math.max(uid,...list.map(b=>b.uid))+1;moves++;return true;}return false;
@@ -1207,10 +1242,10 @@ function refineHappiness(choice,cat,deadline=Infinity){
  function slideRows(until,reverse=false){
   const order=[...best.list].filter(b=>b.kind==='happiness'&&!b.premium&&(b.id==='moderateCulture'||b.id==='compactCulture')).sort((a,b)=>(a.y-b.y||a.x-b.x)*(reverse?-1:1));
   for(const original of order){
-   if(Date.now()>=until)break;
+   if(now()>=until)break;
    const source=best.list.find(b=>b.uid===original.uid);if(!source)continue;
    for(const [dx,dy] of reverse?[[-1,0],[0,-1],[1,0],[0,1]]:[[1,0],[0,1],[-1,0],[0,-1]]){
-    if(Date.now()>=until)break;
+    if(now()>=until)break;
     const chain=slideChain(best.list,source,dx,dy,terrain);if(!chain)continue;
     const v=chain.vacated,strip=cat.compactCulture&&v.w*v.h===2?{...cat.compactCulture,x:v.x,y:v.y,w:v.w,h:v.h,uid:uid++}:null;
     if(strip&&consider(rebuild(chain.removed,[...chain.placed,strip]))){slides++;break;}
@@ -1222,7 +1257,7 @@ function refineHappiness(choice,cat,deadline=Infinity){
  function mergeLittles(until){
   if(!cat.compactCulture)return;
   for(const a of [...best.list].filter(b=>b.id==='littleCulture')){
-   if(Date.now()>=until)break;
+   if(now()>=until)break;
    const live=best.list.find(b=>b.uid===a.uid);if(!live)continue;
    const mate=best.list.find(b=>b.id==='littleCulture'&&b!==live&&neighbours(live,b)&&(b.y===live.y||b.x===live.x));if(!mate)continue;
    const strip={...cat.compactCulture,x:Math.min(live.x,mate.x),y:Math.min(live.y,mate.y),w:live.y===mate.y?2:1,h:live.y===mate.y?1:2,uid:uid++};
@@ -1230,25 +1265,25 @@ function refineHappiness(choice,cat,deadline=Infinity){
    if(consider(merged))continue;
    // The strip carries 30 points less than two 1x1 pieces; when that breaks a barracks
    // minimum, feed the barracks again and judge the pair of moves together.
-   if(merged&&o.fullArmy&&evaluate(merged,o).armyDeficit>1e-5)consider(refill(feedBarracks(merged,cat,o,Math.min(until,Date.now()+300))));
+   if(merged&&o.fullArmy&&evaluate(merged,o).armyDeficit>1e-5)consider(refill(feedBarracks(merged,cat,o,Math.min(until,now()+300))));
   }
  }
  function spreadFountain(until){
   const f=best.list.find(b=>b.id==='fountain');if(!f)return;
   const producers=best.list.filter(b=>['farm','workshop','barracks'].includes(b.kind)).sort((a,b)=>Number(reaches(f,b))-Number(reaches(f,a)));
   for(const original of producers){
-   if(Date.now()>=until)break;const b=best.list.find(t=>t.uid===original.uid);
+   if(now()>=until)break;const b=best.list.find(t=>t.uid===original.uid);
    const g=gridOf(best.list.filter(t=>t!==b&&(t.kind!=='home'||t.premium)));
    let accepted=false;
    for(const [w,h] of b.w===b.h?[[b.w,b.h]]:[[b.w,b.h],[b.h,b.w]]){
     for(const p of sourceEdgePositions(f,{...b,w,h})){
-     if(Date.now()>=until)break;if(!fits(g,p.x,p.y,w,h))continue;
+     if(now()>=until)break;if(!fits(g,p.x,p.y,w,h))continue;
      const candidate=rebuild([b],[p]);
      if(consider(candidate,true)){accepted=true;break;}
      // Moving a 3x4 footprint can leave odd strips. Retile the released
      // neighbourhood as part of this move, rather than judging the hole alone.
      if(candidate){const x=Math.max(0,b.x-2),y=Math.max(0,b.y-2),region={x,y,w:Math.min(W,b.x+b.w+2)-x,h:Math.min(H,b.y+b.h+2)-y};
-      if(consider(packHomes(candidate,cat,o,region,Math.min(until,Date.now()+8)),true)){accepted=true;break;}
+      if(consider(packHomes(candidate,cat,o,region,Math.min(until,now()+8)),true)){accepted=true;break;}
      }
     }
     if(accepted)break;
@@ -1263,7 +1298,7 @@ function refineHappiness(choice,cat,deadline=Infinity){
   const useful=source=>demand.reduce((n,b)=>n+(reaches(source,b)?Math.min(source.points,Math.max(0,b.happyMax-raw.get(b)+source.points))/b.happyMax:0),0)/(source.w*source.h);
   const sources=best.list.filter(b=>b.kind==='happiness'&&!b.premium).sort((a,b)=>useful(a)-useful(b)||b.w*b.h-a.w*a.h);
   for(const original of sources){
-   if(Date.now()>=until)break;
+   if(now()>=until)break;
    const source=best.list.find(b=>b.uid===original.uid);if(!source)continue;
    const replacements=[[]];
    for(const id of ['moderateCulture','compactCulture','littleCulture']){
@@ -1274,7 +1309,7 @@ function refineHappiness(choice,cat,deadline=Infinity){
     }
    }
    for(const placed of replacements){
-    if(Date.now()>=until)break;
+    if(now()>=until)break;
     const base=best.list.filter(b=>b!==source).concat(placed);
     // Reclaiming is a housing step: a smaller source that leaves new holes is not it,
     // even when the output figure alone would prefer it under the value-first hierarchy.
@@ -1283,10 +1318,10 @@ function refineHappiness(choice,cat,deadline=Infinity){
     // A vacated 1x1/1x2 need not remain a hole: retile nearby ordinary homes.
     let accepted=false;
     for(const margin of [2,3]){
-     if(Date.now()>=until)break;
+     if(now()>=until)break;
      const x=Math.max(0,source.x-margin),y=Math.max(0,source.y-margin);
      const region={x,y,w:Math.min(W,source.x+source.w+margin)-x,h:Math.min(H,source.y+source.h+margin)-y};
-     if(consider(packHomes(base,cat,o,region,Math.min(until,Date.now()+15)),true)){accepted=true;break;}
+     if(consider(packHomes(base,cat,o,region,Math.min(until,now()+15)),true)){accepted=true;break;}
     }
     if(accepted)break;
    }
@@ -1295,16 +1330,18 @@ function refineHappiness(choice,cat,deadline=Infinity){
  function relocate(until){
   const sources=[...best.list].filter(b=>b.points);
   // First inspect sources with overlapping coverage / large unused surplus.
-  sources.sort((a,b)=>best.list.reduce((v,t)=>v+(t.happyMax&&reaches(b,t)?Math.max(0,rawHappiness(t,best.list)-t.happyMax):0)-(t.happyMax&&reaches(a,t)?Math.max(0,rawHappiness(t,best.list)-t.happyMax):0),0));
+  // 8.63: surplus of every target computed once, not inside every comparison of the sort (same order as before).
+  const over=new Map(best.list.map(t=>[t,t.happyMax?Math.max(0,rawHappiness(t,best.list)-t.happyMax):0])),waste=new Map(sources.map(src=>[src,best.list.reduce((v,t)=>v+(t.happyMax&&reaches(src,t)?over.get(t):0),0)]));
+  sources.sort((a,b)=>waste.get(b)-waste.get(a));
   for(const original of sources){
-   if(Date.now()>=until)break;const source=best.list.find(b=>b.uid===original.uid);if(!source)continue;
+   if(now()>=until)break;const source=best.list.find(b=>b.uid===original.uid);if(!source)continue;
    const targets=best.list.filter(b=>b.happyMax),before=new Map(targets.map(b=>[b,rawHappiness(b,best.list)]));
    const fixedGrid=gridOf(best.list.filter(b=>b!==source&&(b.kind!=='home'||b.premium)));
    const ids=source.kind==='happiness'&&!source.premium?['moderateCulture',source.id,'compactCulture','littleCulture']:[source.id];
    const candidates=[];
    for(const id of new Set(ids)){
     const def=cat[id];if(!def)continue;for(const [w,h] of def.w===def.h?[[def.w,def.h]]:[[def.w,def.h],[def.h,def.w]])for(let y=0;y<=H-h;y++)for(let x=0;x<=W-w;x++){
-     if(Date.now()>=until)break;if(!fits(fixedGrid,x,y,w,h))continue;
+     if(now()>=until)break;if(!fits(fixedGrid,x,y,w,h))continue;
      const p={...def,x,y,w,h,uid:source.uid};let gain=0,surplus=0;
      for(const b of targets){const old=Math.min(before.get(b),b.happyMax),next=Math.min(b.happyMax,before.get(b)-(reaches(source,b)?source.points:0)+(reaches(p,b)?p.points:0));
       if(o.fullArmy&&b.kind==='barracks'&&next+1e-6<armyNeed(b,o)){gain=-Infinity;break;}
@@ -1316,7 +1353,7 @@ function refineHappiness(choice,cat,deadline=Infinity){
      if(gain>=-.001){const reach=targets.filter(b=>reaches(p,b)).length;candidates.push({p,gain:gain*(1+.02*Math.min(reach,10))*(p.id==='littleCulture'?.5:1),surplus});candidates.sort((a,b)=>b.gain-a.gain||a.surplus-b.surplus||b.p.w*b.p.h-a.p.w*a.p.h);if(candidates.length>18)candidates.pop();}
     }
    }
-   for(const {p} of candidates){if(Date.now()>=until)break;if(consider(rebuild([source],[p])))break;}
+   for(const {p} of candidates){if(now()>=until)break;if(consider(rebuild([source],[p])))break;}
    // A thin rectangle may act as a spacer: move a square by one cell and use
    // its vacated 1x2 strip for the last missing points, if the whole move pays.
    const live=best.list.find(b=>b.uid===source.uid);
@@ -1330,14 +1367,14 @@ function refineHappiness(choice,cat,deadline=Infinity){
  // leave a feasible pocket after the military/fountain blocks were filled.
  // New farms must align with a surviving row and pay for lost home workers.
  if(choice.rowSlots){
-  for(let step=0;step<10&&Date.now()<deadline;step++){
+  for(let step=0;step<10&&now()<deadline;step++){
    const producers=best.list.filter(b=>b.kind==='farm'||b.kind==='workshop');
    const fixedGrid=gridOf(best.list.filter(b=>b.kind!=='home'||b.premium));
    let added=false;
    for(const id of farmOrder(o,best.list,[preferredFarm(cat,o),otherFarm(preferredFarm(cat,o))])){
     const def=cat[id];if(!def)continue;
     for(const [w,h] of def.w===def.h?[[def.w,def.h]]:[[def.w,def.h],[def.h,def.w]])for(let y=0;y<=H-h;y++)for(let x=0;x<=W-w;x++){
-     if(Date.now()>=deadline)break;
+     if(now()>=deadline)break;
      if(!fits(fixedGrid,x,y,w,h))continue;
      const alongX=o.engineMode==='rows-horizontal'||choice.edgeOrigin?.turn%2===1;
      const aligned=producers.some(b=>alongX?b.y===y&&b.h===h:b.x===x&&b.w===w);
@@ -1353,7 +1390,7 @@ function refineHappiness(choice,cat,deadline=Infinity){
  // This can give the high-coverage location of a stone mason to a hungrier
  // workshop/farm, without first accepting a temporary production loss.
  const exchanges=best.list.filter(b=>b.kind==='farm'||b.kind==='workshop');
- for(let i=0;i<exchanges.length&&Date.now()<deadline;i++)for(let j=i+1;j<exchanges.length&&Date.now()<deadline;j++){
+ for(let i=0;i<exchanges.length&&now()<deadline;i++)for(let j=i+1;j<exchanges.length&&now()<deadline;j++){
   const a=best.list.find(b=>b.uid===exchanges[i].uid),b=best.list.find(b=>b.uid===exchanges[j].uid);
   if(a.id===b.id||!((a.w===b.w&&a.h===b.h)||(a.w===b.h&&a.h===b.w)))continue;
   consider(best.list.map(t=>t===a?{...a,x:b.x,y:b.y,w:b.w,h:b.h}:t===b?{...b,x:a.x,y:a.y,w:a.w,h:a.h}:t));
@@ -1362,19 +1399,19 @@ function refineHappiness(choice,cat,deadline=Infinity){
  // then reclaim sources. Otherwise pruning can erase a profitable swap.
  // Marek, 16.09.2026: "dopiero po 5 minutach poszedł w tym kierunku" — the package pass used to get the last
  // milliseconds of one-second cycles. New fields are grown first, with a guaranteed slice.
- {const growStart=Date.now();spendSpareWorkers(Number.isFinite(deadline)?growStart+Math.max(0,Math.min(deadline-growStart,Math.max(600,(deadline-growStart)*.25))):growStart+1500);}
- const fountainStart=Date.now();
+ {const growStart=now();spendSpareWorkers(Number.isFinite(deadline)?growStart+Math.max(0,Math.min(deadline-growStart,Math.max(600,(deadline-growStart)*.25))):growStart+1500);}
+ const fountainStart=now();
  spreadFountain(Number.isFinite(deadline)?fountainStart+Math.max(0,deadline-fountainStart)*.3:fountainStart+1500);
- const cleanupStart=Date.now();
+ const cleanupStart=now();
  reclaimCulture(Number.isFinite(deadline)?cleanupStart+Math.max(0,deadline-cleanupStart)*.2:cleanupStart+1000);
- spendSpareWorkers(Number.isFinite(deadline)?Date.now()+Math.max(0,deadline-Date.now())*.15:Date.now()+600);
- const start=Date.now(),firstDeadline=Number.isFinite(deadline)?start+(deadline-start)*.4:start+2000;
+ spendSpareWorkers(Number.isFinite(deadline)?now()+Math.max(0,deadline-now())*.15:now()+600);
+ const start=now(),firstDeadline=Number.isFinite(deadline)?start+(deadline-start)*.4:start+2000;
  relocate(firstDeadline);
- sweepSectors(Number.isFinite(deadline)?Date.now()+Math.max(0,deadline-Date.now())*.15:Date.now()+600);
- const slideStart=Date.now();slideRows(Number.isFinite(deadline)?slideStart+Math.max(0,deadline-slideStart)*.25:slideStart+1000);
+ sweepSectors(Number.isFinite(deadline)?now()+Math.max(0,deadline-now())*.15:now()+600);
+ const slideStart=now();slideRows(Number.isFinite(deadline)?slideStart+Math.max(0,deadline-slideStart)*.25:slideStart+1000);
  const producers=best.list.filter(b=>b.kind==='farm'||b.kind==='workshop');
  outer:for(let i=0;i<producers.length;i++)for(let j=i+1;j<producers.length;j++){
-  if(Date.now()>=deadline)break outer;
+  if(now()>=deadline)break outer;
   const a=best.list.find(b=>b.uid===producers[i].uid),b=best.list.find(b=>b.uid===producers[j].uid);
   if(a.w*a.h!==b.w*b.h||Math.abs(a.x-b.x)+Math.abs(a.y-b.y)>12)continue;
   const sources=best.list.filter(s=>s.id==='moderateCulture'&&Math.min(Math.abs(s.x-a.x)+Math.abs(s.y-a.y),Math.abs(s.x-b.x)+Math.abs(s.y-b.y))<9).slice(0,3);
@@ -1383,7 +1420,7 @@ function refineHappiness(choice,cat,deadline=Infinity){
    for(const [w,h] of a.w===a.h?[[a.w,a.h]]:[[a.w,a.h],[a.h,a.w]]){
     if(!((w===b.w&&h===b.h)||(w===b.h&&h===b.w)))continue;
     for(const vertical of [false,true])for(const anchor of [a,b])for(const shift of [-2,-1,0,1,2]){
-     if(Date.now()>=deadline)break outer;
+     if(now()>=deadline)break outer;
      const x=anchor.x+(vertical?shift:0),y=anchor.y+(vertical?0:shift),gap=cat.moderateCulture.w;
      const p={...a,x,y,w,h},q={...b,x:x+(vertical?0:w+gap),y:y+(vertical?h+gap:0),w,h};
      for(const offset of [0,Math.max(0,(vertical?w:h)-gap)]){
@@ -1394,12 +1431,12 @@ function refineHappiness(choice,cat,deadline=Infinity){
    }
   }
  }
- const secondStart=Date.now();slideRows(Number.isFinite(deadline)?secondStart+Math.max(0,deadline-secondStart)*.3:secondStart+1000,true);
- {const moved=premiumToBarracks(best,cat,Number.isFinite(deadline)?Date.now()+Math.max(0,deadline-Date.now())*.25:Date.now()+800);if(moved.premiumMoves>(best.premiumMoves||0)){best=moved;uid=Math.max(uid,...best.list.map(b=>b.uid))+1;}}
- mergeLittles(Number.isFinite(deadline)?Date.now()+Math.max(0,deadline-Date.now())*.2:Date.now()+500);
+ const secondStart=now();slideRows(Number.isFinite(deadline)?secondStart+Math.max(0,deadline-secondStart)*.3:secondStart+1000,true);
+ {const moved=premiumToBarracks(best,cat,Number.isFinite(deadline)?now()+Math.max(0,deadline-now())*.25:now()+800);if(moved.premiumMoves>(best.premiumMoves||0)){best=moved;uid=Math.max(uid,...best.list.map(b=>b.uid))+1;}}
+ mergeLittles(Number.isFinite(deadline)?now()+Math.max(0,deadline-now())*.2:now()+500);
  relocate(deadline);
- spendSpareWorkers(Number.isFinite(deadline)?Date.now()+Math.max(0,deadline-Date.now())*.3:Date.now()+400);
- if(budgetLive&&current(best.list).free){const filled=fillHoles(best.list,cat,o);if(filled.length>best.list.length&&consider(filled))mergeLittles(Date.now()+300);}
+ spendSpareWorkers(Number.isFinite(deadline)?now()+Math.max(0,deadline-now())*.3:now()+400);
+ if(budgetLive&&current(best.list).free){const filled=fillHoles(best.list,cat,o);if(filled.length>best.list.length&&consider(filled))mergeLittles(now()+300);}
  if(validate(best.list,o,cat))return choice;
  return {...best,happinessRepairs:(choice.happinessRepairs||0)+moves,channelRepairs:(choice.channelRepairs||0)+channels,spacerRepairs:(choice.spacerRepairs||0)+spacers,slideRepairs:(choice.slideRepairs||0)+slides,spareRepairs:(choice.spareRepairs||0)+spareMoves,sweepRepairs:(choice.sweepRepairs||0)+sweeps,examined:(choice.examined||0)+checked};
 }
@@ -1430,7 +1467,7 @@ function sourceReach(list){
 }
 // 8.54: only the recipient counts matter here; the per-source report with its hungry recipients stays in sourceReach.
 function reachShortfall(list){const needy=list.filter(b=>b.happyMax);let n=0;for(const s of list){const target=s.points>0?REACH_TARGET[s.id]||0:0;if(!target)continue;let reached=0;for(const b of needy)if(reaches(s,b))reached++;n+=Math.max(0,target-reached);}return n;}
-function layoutQuality(list,o){
+function layoutQuality(list,o){work(.12);
  const terrain=mask(o.tiles),g=terrain.slice(),pairs=[],edges=[],sources=list.filter(b=>b.points);
  list.forEach(b=>paint(g,b,1));const free=[];for(let i=0;i<N;i++)if(g[i]===0)free.push(i);
  for(let i=0;i<sources.length;i++){const a=sources[i];if(atEdge(a,terrain))edges.push(a.uid);for(let j=i+1;j<sources.length;j++)if(sameCultureClass(a,sources[j])&&neighbours(a,sources[j]))pairs.push([a.uid,sources[j].uid]);}
@@ -1465,13 +1502,14 @@ const LAYOUT_BAND=.005,HOLE_WEIGHT=2,PAIR_BAND=.03;
 function betterLayout(a,b,o,qa,qb){
  qa??=layoutQuality(a.list,o);qb??=layoutQuality(b.list,o);
  {const fa=qa.pairs.length+qa.clutter,fb=qb.pairs.length+qb.clutter;if(fa!==fb)return fa<fb;}
- // Marek, 19.09.2026: "rows should rule" — a city whose producers stand in rows beats a looser one whatever the value.
- {const rowsA=rowCompliant(qa),rowsB=rowCompliant(qb);if(rowsA!==rowsB)return rowsA;}
+ // Marek, 02.12.2026: "zawsze lepsze miasto wygrywa" — rows are no longer a rung above the value. Constructors still
+ // build rows ("w samej procedurze tworzenia powinien starać się zrobić linie"); here rows only break an exact tie.
  const cells=x=>x.stats.used||x.list.reduce((n,t)=>n+t.w*t.h,0);
- const perCell=Math.max(a.stats.equivalent.total,b.stats.equivalent.total)/Math.max(1,cells(a),cells(b));
  // A hole is unrealised output: it costs HOLE_WEIGHT average cells of the city's value (Marek, 15.09.2026).
+ const perCell=Math.max(a.stats.equivalent.total,b.stats.equivalent.total)/Math.max(1,cells(a),cells(b));
  const va=a.stats.equivalent.total-qa.free*perCell*HOLE_WEIGHT,vb=b.stats.equivalent.total-qb.free*perCell*HOLE_WEIGHT;
  if(Math.abs(va-vb)>.001)return va>vb;
+ if(qa.loose!==qb.loose)return qa.loose<qb.loose;
  if(qa.free!==qb.free)return qa.free<qb.free;
  if(qa.cost!==qb.cost)return qa.cost<qb.cost;
  const ua=usefulCulture(a.list),ub=usefulCulture(b.list);
@@ -1500,7 +1538,7 @@ function packHomes(list,cat,o,region,deadline,includeFarms=false){
  for(let y=0;y<H;y++)for(let x=0;x<W;x++)if(x<region.x||x>=region.x+region.w||y<region.y||y>=region.y+region.h)g[y*W+x]=1;
  let uid=Math.max(0,...list.map(b=>b.uid))+1,nodes=0,farmsLeft=removed.filter(b=>b.kind==='farm').length;const remaining=removed.filter(b=>b.kind!=='home'&&b.kind!=='farm'),placed=[],dead=new Set();
  function search(){
-  if(++nodes>2500||Date.now()>=deadline)return false;
+  if(++nodes>2500||now()>=deadline)return false;
   const i=g.indexOf(0);if(i<0)return farmsLeft===0&&!remaining.length&&(!includeFarms||!validate(fixed.concat(placed),o,cat));const key=farmsLeft+':'+remaining.map(b=>b.id).sort().join(',')+':'+g.join(',');if(dead.has(key))return false;
   const x=i%W,y=Math.floor(i/W);
   for(const id of [...(farmsLeft?farmOrder(o,fixed.concat(placed),[preferredFarm(cat,o),otherFarm(preferredFarm(cat,o))]):[]),...new Set(remaining.map(b=>b.id)),'smallHome','averageHome']){const b=cat[id];if(!b)continue;for(const [w,h] of b.w===b.h?[[b.w,b.h]]:[[b.w,b.h],[b.h,b.w]]){if(!fits(g,x,y,w,h))continue;const p={...b,x,y,w,h,uid:uid++};if(b.points&&(atEdge(p,terrain)||fixed.concat(placed).some(t=>sameCultureClass(p,t)&&neighbours(p,t))||crowdsBarracks(p,fixed.concat(placed))))continue;const r=remaining.findIndex(t=>t.id===b.id),source=r>=0?remaining.splice(r,1)[0]:null;paint(g,p,1);placed.push(p);if(b.kind==='farm')farmsLeft--;if(search())return true;if(b.kind==='farm')farmsLeft++;if(source)remaining.splice(r,0,source);placed.pop();paint(g,p,0);}}
@@ -1508,14 +1546,14 @@ function packHomes(list,cat,o,region,deadline,includeFarms=false){
  }
  return search()?fixed.concat(placed):null;
 }
-function repairLayout(choice,cat,deadline=Date.now()+2000,keepValue=false){
+function repairLayout(choice,cat,deadline=now()+2000,keepValue=false){
  const o=normalized(choice.options),terrain=mask(o.tiles);let best={...choice,quality:layoutQuality(choice.list,o)},moves=0;
  // Pairs are judged by the ranking here, so a city with two pairs can lose them one at a time.
  const plain={...o,enforceLayout:false};
  function consider(list){if(!list||!preservesRows(list,choice.rowSlots)||validate(list,plain,cat))return false;const stats=evaluate(list,o);stats.equivalent=equivalent(stats,o);if(keepValue&&stats.equivalent.total<best.stats.equivalent.total-.001)return false;const n={...best,list,stats,quality:layoutQuality(list,o)};if(n.quality.free>best.quality.free)return false;if(betterLayout(n,best,o,n.quality,best.quality)){best=n;moves++;return true;}return false;}
  const sources=[...best.list.filter(b=>b.points)].sort((a,b)=>Number(atEdge(b,terrain))-Number(atEdge(a,terrain)));
  for(const source of sources){
-  if(Date.now()>=deadline)break;
+  if(now()>=deadline)break;
   const live=best.list.find(b=>b.uid===source.uid),q=best.quality;
   if(!q.edges.includes(live.uid)&&!q.pairs.some(pair=>pair.includes(live.uid))&&!q.clutterPairs.some(pair=>pair.includes(live.uid)))continue;
   const fixed=best.list.filter(b=>b.uid!==live.uid&&(b.kind!=='home'||b.premium)),g=terrain.slice();fixed.forEach(b=>paint(g,b,1));
@@ -1525,7 +1563,7 @@ function repairLayout(choice,cat,deadline=Date.now()+2000,keepValue=false){
    return useful;
   },random(live.uid),24);
   for(const p of candidates){
-   if(Date.now()>=deadline)break;if(p._score<0)continue;
+   if(now()>=deadline)break;if(p._score<0)continue;
    let list=best.list.filter(b=>b.uid!==live.uid&&!overlap(b,p)).concat({...p,uid:live.uid});
    // Fill ordinary 2x2/3x3 spaces before comparing the complete proposal.
    const grid=terrain.slice();list.forEach(b=>paint(grid,b,1));let uid=Math.max(...list.map(b=>b.uid))+1;
@@ -1535,17 +1573,17 @@ function repairLayout(choice,cat,deadline=Date.now()+2000,keepValue=false){
  }
  // Retile neighbourhoods, expanding beyond a single hole rather than decorating it.
  for(const i of [...best.quality.freeCells]){
-  if(Date.now()>=deadline)break;
+  if(now()>=deadline)break;
   for(const radius of [2,3,4,5]){
    const x=Math.max(0,i%W-radius),y=Math.max(0,Math.floor(i/W)-radius),region={x,y,w:Math.min(W-x,2*radius+2),h:Math.min(H-y,2*radius+2)};
-   if(consider(packHomes(best.list,cat,o,region,Math.min(deadline,Date.now()+35))))break;
-   if(radius>=3&&consider(packHomes(best.list,cat,o,region,Math.min(deadline,Date.now()+60),'support')))break;
-   if(radius>=3&&!choice.rowSlots&&consider(packHomes(best.list,cat,o,region,Math.min(deadline,Date.now()+60),true)))break;
+   if(consider(packHomes(best.list,cat,o,region,Math.min(deadline,now()+35))))break;
+   if(radius>=3&&consider(packHomes(best.list,cat,o,region,Math.min(deadline,now()+60),'support')))break;
+   if(radius>=3&&!choice.rowSlots&&consider(packHomes(best.list,cat,o,region,Math.min(deadline,now()+60),true)))break;
   }
  }
  // Last resort: only genuinely useful, interior thin sources, never dummy tiles.
  for(const i of [...best.quality.freeCells]){
-  if(Date.now()>=deadline)break;const g=terrain.slice();best.list.forEach(b=>paint(g,b,1));
+  if(now()>=deadline)break;const g=terrain.slice();best.list.forEach(b=>paint(g,b,1));
   for(const id of ['compactCulture','littleCulture']){const b=cat[id];if(!b)continue;let done=false;for(const [w,h] of b.w===b.h?[[b.w,b.h]]:[[b.w,b.h],[b.h,b.w]]){const p={...b,x:i%W,y:Math.floor(i/W),w,h,uid:Math.max(...best.list.map(t=>t.uid))+1};if(!fits(g,p.x,p.y,w,h)||atEdge(p,terrain)||crowdsBarracks(p,best.list))continue;
    if(!best.list.some(t=>t.happyMax&&rawHappiness(t,best.list)<t.happyMax&&reaches(p,t)))continue;
    if(consider(best.list.concat(p))){done=true;break;}
@@ -1593,7 +1631,7 @@ function fragmentSeed(cat,removed,index=0,band=null){
 
 // Destroy and jointly rebuild a neighbourhood. Drafts may lack workers/happiness;
 // only complete, validated cities enter the search or become a returned result.
-function repairSourceBlocks(choice,cat,deadline=Date.now()+1500){
+function repairSourceBlocks(choice,cat,deadline=now()+1500){
  const o=normalized(choice.options),terrain=mask(o.tiles);let best=choice;const current=qualityMemo(o);
  function consider(list){
   if(validate(list,{...manualOptions(o),enforceLayout:false},cat))return;
@@ -1607,7 +1645,7 @@ function repairSourceBlocks(choice,cat,deadline=Date.now()+1500){
  const original=best;
  const sources=original.list.filter(b=>b.kind==='happiness'&&!b.premium),homes=original.list.filter(b=>b.kind==='home'&&!b.premium);
  for(const a of sources)for(const b of homes){
-  if(Date.now()>=deadline)return best;
+  if(now()>=deadline)return best;
   if(a.w!==b.w||a.h!==b.h)continue;
   consider(original.list.map(t=>t===a?{...a,x:b.x,y:b.y}:t===b?{...b,x:a.x,y:a.y}:t));
  }
@@ -1617,14 +1655,14 @@ function repairSourceBlocks(choice,cat,deadline=Date.now()+1500){
  const patches=best.list.filter(b=>ids.has(b.uid)&&b.kind==='happiness'&&!b.premium).concat(defects.freeCells.map(i=>({x:i%W,y:Math.floor(i/W),w:1,h:1})));
  for(const source of patches){
   for(const [w,h] of [[4,3],[3,4],[4,4],[6,4],[4,6]])for(let y=Math.max(0,source.y-h+source.h);y<=source.y;y++)for(let x=Math.max(0,source.x-w+source.w);x<=source.x;x++){
-   if(Date.now()>=deadline)return best;
+   if(now()>=deadline)return best;
    const region={x,y,w,h},removed=best.list.filter(b=>overlap(b,region));
    if(removed.some(b=>b.premium||!['home','happiness'].includes(b.kind)||b.x<x||b.y<y||b.x+b.w>x+w||b.y+b.h>y+h))continue;
    const fixed=best.list.filter(b=>!removed.includes(b)),grid=terrain.slice();fixed.forEach(b=>paint(grid,b,1));
    for(let yy=0;yy<H;yy++)for(let xx=0;xx<W;xx++)if(xx<x||xx>=x+w||yy<y||yy>=y+h)grid[yy*W+xx]=1;
    const placed=[],baseUid=Math.max(...best.list.map(b=>b.uid))+1;let nodes=0;
    function visit(){
-    if(++nodes>1200||Date.now()>=deadline)return;
+    if(++nodes>1200||now()>=deadline)return;
     const i=grid.indexOf(0);if(i<0){consider(fixed.concat(placed));return;}
     const xx=i%W,yy=Math.floor(i/W);
     for(const id of ['averageHome','smallHome','moderateCulture','compactCulture','littleCulture']){
@@ -1639,14 +1677,14 @@ function repairSourceBlocks(choice,cat,deadline=Date.now()+1500){
  }
  return best;
 }
-function rebuildDistricts(choice,cat,deadline=Date.now()+2000){
+function rebuildDistricts(choice,cat,deadline=now()+2000){
  const o=normalized(choice.options),terrain=mask(o.tiles),rng=random((choice.seed||1)+7919+(choice.districtAttempts||0));
  let best=choice,walk=choice,attempts=0,accepted=0,fragmentTrials=0,fragmentEvaluated=0,fragmentAccepted=0,bandTrials=0,bandEvaluated=0,bandAccepted=0,uid=Math.max(...choice.list.map(b=>b.uid))+1;
- const start=Date.now(),duration=Math.max(1,deadline-start);
+ const start=now(),duration=Math.max(1,deadline-start);
  const variable=b=>!b.premium&&(b.kind==='home'||b.kind==='farm'||b.kind==='happiness');
  const measure=list=>{const s=evaluate(list,o);s.equivalent=equivalent(s,o);return s;};
  const better=(a,b)=>a.equivalent.total>b.equivalent.total+.001||Math.abs(a.equivalent.total-b.equivalent.total)<.001&&(a.used>b.used||a.used===b.used&&a.excess<b.excess);
- while(Date.now()<deadline){
+ while(now()<deadline){
   attempts++;
   if(attempts%8===0)walk=best;
   const occupied=terrain.slice();walk.list.forEach(b=>paint(occupied,b,1));
@@ -1677,7 +1715,7 @@ function rebuildDistricts(choice,cat,deadline=Date.now()+2000){
    const span=free.length?Math.max(...free.map(b=>verticalBand?b.y+b.h:b.x+b.w))-Math.min(...free.map(b=>verticalBand?b.y:b.x)):0;
    let origin=null;
    if(bandAttempt){
-    for(let length=Math.max(6,span-2*(attempts%3));length>=6&&!origin&&Date.now()<deadline;length-=3){
+    for(let length=Math.max(6,span-2*(attempts%3));length>=6&&!origin&&now()<deadline;length-=3){
      fragment=fragmentSeed(cat,removed,(choice.districtAttempts||0)+attempts,{span:length,vertical:verticalBand});
      for(let yy=y;yy<=y+h-fragment.height;yy++)for(let xx=x;xx<=x+w-fragment.width;xx++){
       if(!fits(g,xx,yy,fragment.width,fragment.height))continue;
@@ -1727,7 +1765,7 @@ function rebuildDistricts(choice,cat,deadline=Date.now()+2000){
   }};
   fill();let stats=measure(list);
   // Repair the whole draft before judging it: a temporary deficit is allowed here.
-  for(let step=0;step<18&&Date.now()<deadline;step++){
+  for(let step=0;step<18&&now()<deadline;step++){
    const targets=list.filter(b=>b.happyMax),raw=targets.map(b=>rawHappiness(b,list));
    const armyMissing=o.fullArmy&&stats.armyDeficit>1e-5;
    const candidates=[];
@@ -1761,12 +1799,12 @@ function rebuildDistricts(choice,cat,deadline=Date.now()+2000){
   // A promising group must get a chance to repair its seams before a complete
   // incumbent rejects it for a small temporary gap created by the replacement.
   if(fragment&&o.enforceLayout&&stats.equivalent.total>=best.stats.equivalent.total*.97){
-   candidate=repairLayout(candidate,cat,Math.min(deadline,Date.now()+(bandAttempt?1200:350)));
+   candidate=repairLayout(candidate,cat,Math.min(deadline,now()+(bandAttempt?1200:350)));
    list=candidate.list;stats=candidate.stats;
   }
   if(o.enforceLayout?betterLayout(candidate,best,o):better(stats,best.stats)){best=candidate;accepted++;if(fragment)fragmentAccepted++;if(bandAttempt)bandAccepted++;}
   // Keep a separate exploratory city; never replace the best with a worse one.
-  const temperature=Math.max(1,best.stats.equivalent.total*.03*(1-(Date.now()-start)/duration));
+  const temperature=Math.max(1,best.stats.equivalent.total*.03*(1-(now()-start)/duration));
   const delta=stats.equivalent.total-walk.stats.equivalent.total-(o.enforceLayout?(layoutQuality(list,o).cost-layoutQuality(walk.list,o).cost)*best.stats.equivalent.total*.0001:0);
   if(delta>=0||rng()<Math.exp(delta/temperature))walk=candidate;
  }
@@ -1826,7 +1864,7 @@ async function generateCompared(cat,o,plans,progress,seeds=[],patterns=[]){
  const bounds=new Map(plans.map(p=>[p.count,productionBound(cat,o,p.count)]));
  for(const plan of plans){const found=[];
   for(const mode of modes){
-   const started=performance.now(),deadline=Date.now()+budgetMs,requirements={...o,engineMode:mode,enforceLayout:true,oldCount:plan.count,requireFuel:plan.title!=='Twój cel'};
+   const started=now(),deadline=now()+budgetMs,requirements={...o,engineMode:mode,enforceLayout:true,oldCount:plan.count,requireFuel:plan.title!=='Twój cel'};
    let best=null,working=null,runs=Number.isSafeInteger(o.startSeed)?o.startSeed:0,round=0,lastCheckpoint=-Infinity,attemptCursor=0,comparisonStart=null;const fragmentReport={trials:0,evaluated:0,accepted:0,bands:0,bandsEvaluated:0,bandsAccepted:0};
    const measure=list=>{const s=evaluate(list,requirements);s.equivalent=equivalent(s,requirements);return s;};
    const startRuns=runs,libraryMode=mode==='reference-schemes'&&patterns.length>0;
@@ -1840,21 +1878,21 @@ async function generateCompared(cat,o,plans,progress,seeds=[],patterns=[]){
     let c;
     if(list.some(b=>!b)||validate(list,manualOptions(requirements),cat)){
      // Terrain or requirements changed: adapt the previous city as a pattern instead of discarding it.
-     const adapted=searchPattern(cat,requirements,plan.count,seedNumber,Math.min(deadline,Date.now()+8000),{name:'Poprzednia mapa',layout:seed.list.filter(Boolean)});
+     const adapted=searchPattern(cat,requirements,plan.count,seedNumber,Math.min(deadline,now()+8000),{name:'Poprzednia mapa',layout:seed.list.filter(Boolean)});
      if(!adapted)continue;
      c={...adapted,options:requirements,oldCount:plan.count,seed:seedNumber,districtAttempts:seedAttempts,pattern:'continued',adaptedFrom:'previous'};
     }else c={list,options:requirements,stats:measure(list),oldCount:plan.count,seed:seedNumber,districtAttempts:seedAttempts,pattern:'continued'};
     comparisonStart??={...cityMetrics(c),requirementsMet:!validate(c.list,requirements,cat)};
-    if(validate(c.list,requirements,cat)||!layoutQuality(c.list,requirements).complete)c=repairSourceBlocks(c,cat,Math.min(deadline,Date.now()+2500));
-    if(validate(c.list,requirements,cat))c=rebuildDistricts(c,cat,Math.min(deadline,Date.now()+5000));
+    if(validate(c.list,requirements,cat)||!layoutQuality(c.list,requirements).complete)c=repairSourceBlocks(c,cat,Math.min(deadline,now()+2500));
+    if(validate(c.list,requirements,cat))c=rebuildDistricts(c,cat,Math.min(deadline,now()+5000));
     if(validate(c.list,requirements,cat))continue;
     if(!best||betterLayout(c,best,requirements))best=c;
    }
    attemptCursor=best?.districtAttempts||0;if(best)comparisonStart??=cityMetrics(best);
    // New fields on a saved city: grow them with farm packages before anything else touches the map.
-   if(best&&Date.now()<deadline&&layoutQuality(best.list,requirements).free>=12){const grown=refineHappiness(best,cat,Math.min(deadline,Date.now()+4000));if(betterLayout(grown,best,requirements))best=grown;}
+   if(best&&now()<deadline&&layoutQuality(best.list,requirements).free>=12){const grown=refineHappiness(best,cat,Math.min(deadline,now()+4000));if(betterLayout(grown,best,requirements))best=grown;}
    function report(force=false){
-    const elapsed=performance.now()-started;
+    const elapsed=now()-started;
     let checkpoint;
     if(best&&(force||elapsed-lastCheckpoint>4000)){
      comparisonStart??=cityMetrics(best);
@@ -1867,44 +1905,44 @@ async function generateCompared(cat,o,plans,progress,seeds=[],patterns=[]){
    // Library starts need several full adaptations before polishing: give them a longer first phase.
    // An accepted saved city is polished, not outcompeted by fresh constructions in its own slot.
    const seeded=!!best;
-   const constructionDeadline=seeded?Date.now():Math.min(deadline,Date.now()+(libraryMode?Math.max(Math.min(8000,budgetMs*.2),budgetMs*.4):Math.min(8000,budgetMs*.2)));
-   while(Date.now()<(best?constructionDeadline:deadline)){
+   const constructionDeadline=seeded?now():Math.min(deadline,now()+(libraryMode?Math.max(Math.min(8000,budgetMs*.2),budgetMs*.4):Math.min(8000,budgetMs*.2)));
+   while(now()<(best?constructionDeadline:deadline)){
     const c=construct(++runs,best?constructionDeadline:deadline);
     tried+=c?.examined||0;if(c&&(!best||betterLayout(c,best,requirements)))best=c;
     if(structured(mode)&&best)break;
-    report();await new Promise(resolve=>setTimeout(resolve,0));
+    report();await pause();
    }
    working=best;
    if(structured(mode)){
     // Independently reconstruct entire cities. Retain row geometry during
     // culture/housing polishing; the free engine explores unconstrained moves.
-    while(Date.now()<deadline){
+    while(now()<deadline){
      if(best){
-      let c=repairLayout(best,cat,Math.min(deadline,Date.now()+1000));
-      c=repairSourceBlocks(c,cat,Math.min(deadline,Date.now()+1000));
-      c=refineHappiness(c,cat,Math.min(deadline,Date.now()+1000));
+      let c=repairLayout(best,cat,Math.min(deadline,now()+1000));
+      c=repairSourceBlocks(c,cat,Math.min(deadline,now()+1000));
+      c=refineHappiness(c,cat,Math.min(deadline,now()+1000));
       if(!validate(c.list,requirements,cat)&&betterLayout(c,best,requirements))best=c;
      }
-     const c=construct(++runs,Math.min(deadline,Date.now()+4000));
+     const c=construct(++runs,Math.min(deadline,now()+4000));
      if(c&&(!best||betterLayout(c,best,requirements)))best=c;
-     report();await new Promise(resolve=>setTimeout(resolve,0));
+     report();await pause();
     }
    }
-   while(!structured(mode)&&best&&Date.now()<deadline){
-    if(mode==='polish'){best=polishLayout(best,cat,requirements,++runs,Math.min(deadline,Date.now()+Math.max(2000,budgetMs/8)));tried=Math.max(tried,best.polishRounds||0);report();await new Promise(resolve=>setTimeout(resolve,0));continue;}
+   while(!structured(mode)&&best&&now()<deadline){
+    if(mode==='polish'){best=polishLayout(best,cat,requirements,++runs,Math.min(deadline,now()+Math.max(2000,budgetMs/8)));tried=Math.max(tried,best.polishRounds||0);report();await pause();continue;}
     // Periodic fresh starts diversify construction; other cycles improve the
     // incumbent or the current exploratory district. Never discard the best.
-    if(++round%5===0){const c=construct(++runs,Math.min(deadline,Date.now()+(libraryMode?6000:2500)));if(c)working=c;}
+    if(++round%5===0){const c=construct(++runs,Math.min(deadline,now()+(libraryMode?6000:2500)));if(c)working=c;}
     else if(round%3===0)working=best;
-    working=repairLayout(working||best,cat,Math.min(deadline,Date.now()+1500));
-    working=rebuildDistricts({...working,districtAttempts:attemptCursor,fragmentTrials:0,fragmentEvaluated:0,fragmentAccepted:0,bandTrials:0,bandEvaluated:0,bandAccepted:0},cat,Math.min(deadline,Date.now()+5000));
+    working=repairLayout(working||best,cat,Math.min(deadline,now()+1500));
+    working=rebuildDistricts({...working,districtAttempts:attemptCursor,fragmentTrials:0,fragmentEvaluated:0,fragmentAccepted:0,bandTrials:0,bandEvaluated:0,bandAccepted:0},cat,Math.min(deadline,now()+5000));
     attemptCursor=working.districtAttempts;fragmentReport.trials+=working.fragmentTrials||0;fragmentReport.evaluated+=working.fragmentEvaluated||0;fragmentReport.accepted+=working.fragmentAccepted||0;fragmentReport.bands+=working.bandTrials||0;fragmentReport.bandsEvaluated+=working.bandEvaluated||0;fragmentReport.bandsAccepted+=working.bandAccepted||0;
-    working=repairLayout(working,cat,Math.min(deadline,Date.now()+2000));
+    working=repairLayout(working,cat,Math.min(deadline,now()+2000));
     if(!validate(working.list,requirements,cat)&&betterLayout(working,best,requirements))best=working;
-    const polished=refineHappiness(best,cat,Math.min(deadline,Date.now()+1000));if(betterLayout(polished,best,requirements))best=polished;
-    tried=Math.max(tried,best.examined||0);report();await new Promise(resolve=>setTimeout(resolve,0));
+    const polished=refineHappiness(best,cat,Math.min(deadline,now()+1000));if(betterLayout(polished,best,requirements))best=polished;
+    tried=Math.max(tried,best.examined||0);report();await pause();
    }
-   const elapsedMs=performance.now()-started;
+   const elapsedMs=now()-started;
    benchmarks.push({plan:plan.title,engine:mode,name:names[mode],budgetMs,elapsedMs,runs:runs-(Number.isSafeInteger(o.startSeed)?o.startSeed:0),found:!!best,food:best?.stats.food??null,total:best?.stats.equivalent.total??null,free:best?layoutQuality(best.list,o).free:null,quality:best?layoutQuality(best.list,o):null,army:best?.stats.army??null});
    if(best){best={...best,comparisonStart:comparisonStart||cityMetrics(best),fragmentReport:{...fragmentReport},districtAttempts:attemptCursor,quality:layoutQuality(best.list,o),bound:bounds.get(plan.count),engine:mode,title:plan.title+' · '+names[mode]};found.push(best);}
    else warnings.push(names[mode]+': nie znaleziono poprawnej mapy dla „'+plan.title+'” w zadanym czasie.');
@@ -1934,12 +1972,14 @@ function polishLayout(choice,cat,o,seed,deadline=Infinity){
  const rng=random((seed||1)*7919+13),terrain=mask(o.tiles);
  const measure=list=>{const s=evaluate(list,o);s.equivalent=equivalent(s,o);return s;};
  let best=choice.stats?.equivalent?choice:{...choice,stats:measure(choice.list)};let rounds=0,accepted=0;
+ // 8.62 (narada 02.12.2026): the longer the best city stands still, the bigger the kick, so an hour explores further than ten minutes.
+ let stale=choice.polishStale||0;
  const movable=b=>b.kind==='home'||b.kind==='happiness'||b.kind==='farm'||(b.kind==='workshop'&&!b.premium);
  const ordinary=b=>(b.kind==='home'||b.kind==='happiness')&&!b.premium&&b.id!=='fountain'&&b.id!=='collectableMinoanWatchtowerV2';
  const pick=arr=>arr[Math.floor(rng()*arr.length)];
  const refill=list=>{const out=[...list],g=terrain.slice();out.forEach(b=>paint(g,b,1));let uid=Math.max(0,...out.map(b=>b.uid||0))+1;for(let y=0;y<H;y++)for(let x=0;x<W;x++)for(const id of ['smallHome','averageHome'])if(cat[id]&&fits(g,x,y,cat[id].w,cat[id].h)){const b={...cat[id],x,y,uid:uid++};out.push(b);paint(g,b,1);break;}return fillHoles(out,cat,o);};
- while(Date.now()<deadline){
-  rounds++;let list=best.list.map(b=>({...b}));const kicks=5+Math.floor(rng()*6);
+ while(now()<deadline){
+  rounds++;let list=best.list.map(b=>({...b}));const kicks=5+Math.floor(rng()*6)+Math.min(20,3*Math.floor(stale/8));stale++;
   // Most kicks land in the three worst sectors; the fountain kick tests big buildings at the edge of its range.
   const waste=sectorWaste(best.list,o),worst=[...waste.keys()].sort((a,b)=>waste[b]-waste[a]).slice(0,3),inWorst=b=>worst.includes(Math.floor((b.y+b.h/2)/4)*10+Math.floor((b.x+b.w/2)/4));
   const from=arr=>{const w=rng()<.6?arr.filter(inWorst):[];return pick(w.length?w:arr);};
@@ -1953,14 +1993,14 @@ function polishLayout(choice,cat,o,seed,deadline=Infinity){
    else{const a=from(list.filter(ordinary));if(!a)continue;list=list.filter(b=>b!==a);}
   }
   list=refill(list);
-  if(o.fullArmy&&evaluate(list,o).armyDeficit>1e-5)list=feedBarracks(list,cat,o,Math.min(deadline,Date.now()+300))||list;
+  if(o.fullArmy&&evaluate(list,o).armyDeficit>1e-5)list=feedBarracks(list,cat,o,Math.min(deadline,now()+300))||list;
   if(validate(list,o,cat))continue;
-  const remaining=deadline-Date.now();
-  let c=refineHappiness({...best,list,stats:measure(list)},cat,Math.min(deadline,Date.now()+Math.max(800,Math.min(6000,remaining/6))));
+  const remaining=deadline-now();
+  let c=refineHappiness({...best,list,stats:measure(list)},cat,Math.min(deadline,now()+Math.max(800,Math.min(6000,remaining/6))));
   if(validate(c.list,o,cat))continue;
-  if(betterLayout(c,best,o)){best=c;accepted++;}
+  if(betterLayout(c,best,o)){best=c;accepted++;stale=0;}
  }
- return {...best,polishRounds:(choice.polishRounds||0)+rounds,polishAccepted:(choice.polishAccepted||0)+accepted};
+ return {...best,polishStale:stale,polishRounds:(choice.polishRounds||0)+rounds,polishAccepted:(choice.polishAccepted||0)+accepted};
 }
 
 // Marek, 16.09.2026: the hand editor gets Forge-like moves — Delete removes, D copies, a palette adds era
@@ -2013,7 +2053,7 @@ function readProject(data,file){
  const summary=evaluate(list,o);summary.equivalent=equivalent(summary,normalized(o));const choice={list,options:o,title:'Wczytany układ',stats:summary,oldCount:list.filter(b=>b.oldWorkshop).length,seed:Number.isSafeInteger(file.search?.seed)?file.search.seed:1,districtAttempts:Number.isSafeInteger(file.search?.districtAttempts)?file.search.districtAttempts:0,pattern:file.manual===true?'manual':'saved',manual:file.manual===true};
  return {options:o,result:{choices:[choice],cat,balanced:true,tried:0,frontier:1}};
 }
-root.HOH_ENGINE={rowRuns,rowCompliant,joinsRowAcross,qualityMemo,searchShelves,eraScale,OWNED_SHARE,crowdsBarracks,smallCulture,ROW_MIN,LOOSE_SHARE,searchReferenceSchemes,searchPattern,patternStarter,placeMissing,swapFarmsForProducers,feedBarracks,sourceReach,reachShortfall,REACH_TARGET,slideChain,fillHoles,preferredFarm,farmPerCell,premiumToBarracks,fuelPerWorkshop,fuelWorkshops,freelyEditable,sectorWaste,PAIR_BAND,polishLayout,OPTIONAL_IDS,betterLayout,alignPattern,patternPlacements,rankChoices,cultureReport,usefulCulture,armyMinimum,farmRebuild,farmQuota,farmCounts,primaryFarm,FARM_REBUILD_BAND,W,H,mandatory,current,eraInfo,currentFor,mandatoryFor,oldFor,fountainProfile,reaches,collectedHours,prepare,mask,fits,rawHappiness,happiness,hourly,evaluate,validate,validateOptions,generate,projectFile,readProject,normalized,equivalent,searchFrontiers,edgeBandStarter,searchEdgeBands,refineHappiness,rebuildDistricts,layoutQuality,repairLayout,packHomes,productionBound,boundGap,fragmentSeed,armyNeed,editLayout,manualOptions,cityMetrics,repairSourceBlocks,fountainCoverage,sourceEdgePositions,relocateAdministration,preservesRows,productionRows};
+root.HOH_ENGINE={useIncremental,useVirtualClock,clockStats,rowRuns,rowCompliant,joinsRowAcross,qualityMemo,searchShelves,eraScale,OWNED_SHARE,crowdsBarracks,smallCulture,ROW_MIN,LOOSE_SHARE,searchReferenceSchemes,searchPattern,patternStarter,placeMissing,swapFarmsForProducers,feedBarracks,sourceReach,reachShortfall,REACH_TARGET,slideChain,fillHoles,preferredFarm,farmPerCell,premiumToBarracks,fuelPerWorkshop,fuelWorkshops,freelyEditable,sectorWaste,PAIR_BAND,polishLayout,OPTIONAL_IDS,betterLayout,alignPattern,patternPlacements,rankChoices,cultureReport,usefulCulture,armyMinimum,farmRebuild,farmQuota,farmCounts,primaryFarm,FARM_REBUILD_BAND,W,H,mandatory,current,eraInfo,currentFor,mandatoryFor,oldFor,fountainProfile,reaches,collectedHours,prepare,mask,fits,rawHappiness,happiness,hourly,evaluate,validate,validateOptions,generate,projectFile,readProject,normalized,equivalent,searchFrontiers,edgeBandStarter,searchEdgeBands,refineHappiness,rebuildDistricts,layoutQuality,repairLayout,packHomes,productionBound,boundGap,fragmentSeed,armyNeed,editLayout,manualOptions,cityMetrics,repairSourceBlocks,fountainCoverage,sourceEdgePositions,relocateAdministration,preservesRows,productionRows};
 })(globalThis);
 
 

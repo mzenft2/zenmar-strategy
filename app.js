@@ -79,7 +79,10 @@ form.addEventListener('input',()=>{fountainFields();markDirty();});
 form.elements.fuelCount.addEventListener('input',()=>{form.elements.fuelSuggested.checked=false;});
 form.addEventListener('change',()=>{fountainFields();markDirty();});
 $('editLand').onclick=()=>{$('land').hidden=false;$('map').hidden=true;$('mapTitle').textContent='Zaznacz dostępne miejsca';$('mapSubtitle').textContent='Zielone są dostępne. Szare pozostaną poza miastem.';$('land').scrollIntoView({block:'center',behavior:'smooth'});};
-function busy(on){queueMicrotask(fuelFields);$('editBuildings').hidden=on||!result||dirty;for(const id of ['saveProject','loadProject','refreshProject'])$(id).disabled=on;for(const input of form.querySelectorAll('input,button,select'))input.disabled=on;$('allLand').disabled=on;$('noLand').disabled=on;$('cancel').disabled=false;$('cancel').hidden=!on;$('progress').hidden=!on;$('timer').hidden=!on||!worker;clearInterval(timerId);if(on&&worker){tickTimer();timerId=setInterval(tickTimer,1000);}if(!on)fountainFields();renderLand();}
+// 8.62: long searches (up to an hour) keep the screen awake, so the laptop does not sleep in the middle; released when done.
+let wakeLock=null;function keepAwake(on){if(on){navigator.wakeLock?.request('screen').then(l=>{wakeLock=l;}).catch(()=>{});}else{wakeLock?.release().catch(()=>{});wakeLock=null;}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&worker&&!wakeLock)keepAwake(true);});
+function busy(on){queueMicrotask(fuelFields);keepAwake(on&&!!worker);$('editBuildings').hidden=on||!result||dirty;for(const id of ['saveProject','loadProject','refreshProject'])$(id).disabled=on;for(const input of form.querySelectorAll('input,button,select'))input.disabled=on;$('allLand').disabled=on;$('noLand').disabled=on;$('cancel').disabled=false;$('cancel').hidden=!on;$('progress').hidden=!on;$('timer').hidden=!on||!worker;clearInterval(timerId);if(on&&worker){tickTimer();timerId=setInterval(tickTimer,1000);}if(!on)fountainFields();renderLand();}
 function restoreSearchResult(){
  if(!result&&beforeSearch?.result){result=beforeSearch.result;activeOptions=beforeSearch.activeOptions;dirty=beforeSearch.dirty;chosen=beforeSearch.chosen;}
  if(result){showChoice(chosen);$('stale').hidden=!dirty;save();}

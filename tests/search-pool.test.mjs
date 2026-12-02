@@ -5,3 +5,16 @@ test('six concepts use four workers: polishing first in its own slot for the who
 test('a worker failure does not discard other results or the valid saved city',()=>{const {workers,messages}=harness();workers[0].onerror();for(let i=1;i<workers.length;i++)workers[i].onmessage({data:{type:'result',result:{choices:[],benchmarks:[],warnings:[]}}});const final=messages.at(-1);assert.equal(final.type,'result');assert.equal(final.result.choices[0].stats.equivalent.total,c.stats.equivalent.total);assert.ok(final.result.warnings.some(s=>s.includes('Błąd procesu')));});
 test('two-core device queues concepts with divided time and cancellation blocks late messages',()=>{const {workers,messages,pool}=harness(2);assert.equal(workers.length,1);assert.equal(workers[0].input.workerBudgetMs,5000);workers[0].onmessage({data:{type:'result',result:{choices:[],benchmarks:[],warnings:[]}}});assert.equal(workers.length,2);pool.terminate();const n=messages.length;workers[1].onmessage({data:{type:'progress',done:1,total:1}});assert.equal(messages.length,n);});
 test('a device with many cores runs every concept at once for the whole time (8.54: the cap of four workers is gone)',()=>{const {workers,pool}=harness(20);assert.equal(workers.length,7);assert.deepEqual(workers.map(w=>w.input.engineMode),['polish','frontiers','edge-bands','rows-horizontal','rows-vertical','shelves','frontiers']);assert.ok(workers.every(w=>w.input.workerBudgetMs===30000));pool.terminate();});
+test('8.62: an hour runs in epochs; after each epoch the best distinct cities are polished on spare threads and free concepts continue from their own best',()=>{
+ const workers=[],messages=[],pool=HOH_SEARCH_POOL('test',()=>{const w={postMessage(o){this.input=o;},terminate(){this.stopped=true;}};workers.push(w);return w;},20);
+ pool.onmessage=e=>messages.push(e.data);pool.postMessage({...input,searchSeconds:3600,seedLayouts:[]});
+ assert.equal(workers.length,5,'first epoch: five concepts, no saved map to polish');assert.ok(workers.every(w=>w.input.workerBudgetMs===300000));
+ const city={...c,engine:'x'};
+ for(const w of workers.slice())w.onmessage({data:{type:'result',result:{choices:[{...city,seed:3}],benchmarks:[],warnings:[]}}});
+ const second=workers.slice(5);assert.ok(second.length>=6,'second epoch starts by itself');
+ assert.equal(second[0].input.engineMode,'polish');assert.equal(second[0].input.seedLayouts.length,1);
+ const free=second.find(w=>w.input.engineMode==='reference-schemes'||w.input.engineMode==='frontiers');assert.equal(free.input.seedLayouts.length,1,'the free concept continues from its own best');
+ const rows=second.find(w=>w.input.engineMode==='rows-horizontal'),first=workers.find(w=>w.input.engineMode==='rows-horizontal');assert.notEqual(rows.input.startSeed,first.input.startSeed,'row constructors restart with a fresh seed');
+ const last=messages.at(-1);assert.equal(last.type,'progress');assert.ok(last.checkpoint.choices.length,'the first epoch cities stay in the ranking');assert.equal(last.total,12*second.length);assert.equal(last.done,second.length);
+ pool.terminate();
+});
