@@ -1232,7 +1232,8 @@ function refineHappiness(choice,cat,deadline=Infinity){
   if(ql.free>qcur.free)return false;
   const delta=s.equivalent.total-best.stats.equivalent.total;
   // 8.61 (Marek, 02.12.2026): a move may loosen a row only when the city gains value; rows win only for free.
-  if(ql.loose>qcur.loose&&delta<=.001)return false;
+  // 8.64: separating touching cultures or clutter outranks rows (top rung of betterLayout), so such a move may loosen a row.
+  if(ql.loose>qcur.loose&&delta<=.001&&ql.pairs.length+ql.clutter>=qcur.pairs.length+qcur.clutter)return false;
   if(keepValue&&delta<-.001)return false;
   const tie=Math.abs(delta)<.001;
   if(o.enforceLayout?betterLayout({list,stats:s},best,o,ql,qcur):delta>.001||tie&&(thin(list)<thin(best.list)||thin(list)===thin(best.list)&&(s.used>best.stats.used||s.used===best.stats.used&&s.excess<best.stats.excess))){best={...best,list,stats:s};uid=Math.max(uid,...list.map(b=>b.uid))+1;moves++;return true;}return false;

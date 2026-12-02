@@ -21,9 +21,11 @@ test('built-in library holds geometry only and the starter trims, protects and r
 });
 
 test('pattern adaptation returns validated cities on the same, larger and smaller terrain and with other counts',()=>{
- for(const [label,over,minKept] of [['same',{},55],['larger',{tiles:add(2)},55],['smaller',{tiles:cut(79)},25],['counts',{workshopCounts:{jeweler:3,glassblower:1,alchemist:2},oldCount:3},25]]){
+ for(const [label,over,minKept] of [['same',{},45],['larger',{tiles:add(2)},35],['smaller',{tiles:cut(79)},25],['counts',{workshopCounts:{jeweler:3,glassblower:1,alchemist:2},oldCount:3},25]]){
   const o=settings(over),cat=E.prepare(HOH_DATA.buildings,o),st=E.patternStarter(cat,o,o.oldCount,pattern);
   // Repairs are time-boxed, so the kept counts vary with machine load; thresholds stay loose.
+  // 8.64: since the better city wins over rows (02.12.2026), repairs move more buildings off the pattern when that pays —
+  // 'larger' kept 44 with a higher value than 8.60 (which kept 102), so the thresholds dropped from 55.
   const c=E.searchPattern(cat,o,o.oldCount,3,Date.now()+40000,pattern);
   assert.ok(c,label);assert.equal(E.validate(c.list,o,cat),null,label);
   assert.ok(c.list.every(b=>b.edgeBand===undefined),label+': released');
